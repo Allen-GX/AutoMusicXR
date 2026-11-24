@@ -1,19 +1,49 @@
-.env
-.env.*
+# Gradle files
+.gradle/
+build/
+
+# Local configuration file (sdk path, etc)
+local.properties
+
+# Log/OS Files
+*.log
+.DS_Store
+
+# Android Studio generated files and folders
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+output.json
+
+# IntelliJ
+*.iml
+.idea/
+misc.xml
+deploymentTargetDropDown.xml
+render.experimental.xml
+
+# Keystore files
+*.jks
+*.keystore
+
+# Google Services (e.g. APIs or Firebase)
+google-services.json
+
+# Android Profiling
+*.hprof
+
 .venv/
 __pycache__/
-local.properties
 local-media/
-build/
-node_modules/
-.gradle/
+app/src/main/assets/preview/
 *.mp3
 *.wav
 *.pcm
 *.flac
 *.m4a
 *.ogg
-*.apk
 *.aab
-*.keystore
-*.jks
+.env
+.env.*
+.kotlin/

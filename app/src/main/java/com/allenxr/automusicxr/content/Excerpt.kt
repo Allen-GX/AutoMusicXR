@@ -2,130 +2,107 @@ package com.allenxr.automusicxr.content
 
 import android.content.Context
 import android.content.res.AssetManager
-import android.media.AudioAttributes
-import android.media.AudioFocusRequest
-import android.media.AudioFormat
-import android.media.AudioManager
-import android.media.AudioTimestamp
-import android.media.AudioTrack
+import android.media.*
 import android.os.Handler
 import android.os.Looper
 import org.json.JSONObject
 import java.security.MessageDigest
 
-internal data class Pose(
-    val sample: Int, val distance: Float, val height: Float, val pitch: Float, val bank: Float
-)
+internal data class Pose(val sample: Int, val x: Float, val height: Float, val z: Float,
+    val heading: Float, val pitch: Float, val bank: Float, val bodyHeading:Float=heading)
 
-internal class Excerpt private constructor(
-    val sampleRate: Int,
-    val frameCount: Int,
-    val pcm: ByteArray,
-    val landings: List<Int>,
-    private val poses: List<Pose>,
-) {
+internal class Excerpt private constructor(val sampleRate: Int, val frameCount: Int,
+    val landings: List<Int>, val takeoffs: List<Int>, private val poses: List<Pose>) {
     fun poseAt(frame: Int): Pose {
-        val result = poses.binarySearchBy(frame) { it.sample }
+        val pos = frame.coerceIn(0, frameCount)
+        val result = poses.binarySearchBy(pos) { it.sample }
         if (result >= 0) return poses[result]
-        val upper = (-result - 1).coerceIn(1, poses.lastIndex)
-        val a = poses[upper - 1]
-        val b = poses[upper]
-        val t = (frame - a.sample).toFloat() / (b.sample - a.sample)
-        fun lerp(left: Float, right: Float) = left + t * (right - left)
-        return Pose(frame, lerp(a.distance, b.distance), lerp(a.height, b.height),
-            lerp(a.pitch, b.pitch), lerp(a.bank, b.bank))
+        val b = poses[-result-1]
+        val a = poses[-result-2]
+        val t = (pos-a.sample).toFloat()/(b.sample-a.sample)
+        fun mix(v: Float, w: Float) = v + t*(w-v)
+        fun angle(v:Float,w:Float)=v+kotlin.math.atan2(kotlin.math.sin(w-v),kotlin.math.cos(w-v))*t
+        return Pose(pos, mix(a.x,b.x), mix(a.height,b.height), mix(a.z,b.z),
+            mix(a.heading,b.heading), mix(a.pitch,b.pitch), angle(a.bank,b.bank),angle(a.bodyHeading,b.bodyHeading))
     }
-
     companion object {
         fun load(assets: AssetManager): Excerpt {
             val track = JSONObject(assets.open("preview/track.json").bufferedReader().use { it.readText() })
-            val rate = track.getInt("sampleRate")
             val frames = track.getInt("frameCount")
-            require(track.getInt("schemaMajor") == 1 && rate == 48_000 && frames > 0)
-            val wav = assets.open("preview/song.wav").use { it.readBytes() }
-            // The authoring tool emits a canonical 44-byte PCM16 WAV header.
-            require(wav.size == 44 + frames * 4 && String(wav, 36, 4, Charsets.US_ASCII) == "data")
-            val pcm = wav.copyOfRange(44, wav.size)
-            val sha = MessageDigest.getInstance("SHA-256").digest(pcm).joinToString("") { "%02x".format(it) }
-            require(sha == track.getString("pcmSha256")) { "Audio and track do not match" }
-            val raw = track.getJSONArray("poses")
-            val poses = List(raw.length()) { i ->
-                val row = raw.getJSONArray(i)
-                Pose(row.getInt(0), row.getDouble(1).toFloat(), row.getDouble(2).toFloat(),
-                    row.getDouble(3).toFloat(), row.getDouble(4).toFloat())
+            val rate = track.getInt("sampleRate")
+            require(track.getInt("schemaMajor")==2 && rate==48000 && frames>0)
+            val digest = MessageDigest.getInstance("SHA-256")
+            assets.open("preview/song.wav").buffered().use { stream ->
+                val input = java.io.DataInputStream(stream)
+                val header = ByteArray(44)
+                input.readFully(header)
+                require(String(header,36,4,Charsets.US_ASCII)=="data")
+                val buffer=ByteArray(65536)
+                var count=0L
+                while (true) {
+                    val n=input.read(buffer)
+                    if (n<0) break
+                    digest.update(buffer,0,n)
+                    count+=n
+                }
+                require(count==frames*4L)
             }
-            require(poses.first().sample == 0 && poses.last().sample == frames &&
-                poses.zipWithNext().all { (a, b) -> a.sample < b.sample && a.distance < b.distance })
-            val jumps = track.getJSONArray("jumps")
-            val landings = List(jumps.length()) { jumps.getJSONArray(it).getInt(1) }
-            require(landings.all { it in 1 until frames } && landings.zipWithNext().all { (a, b) -> a < b })
-            return Excerpt(rate, frames, pcm, landings, poses)
+            require(digest.digest().joinToString("") { "%02x".format(it) }==track.getString("pcmSha256"))
+            val rows=track.getJSONArray("poses")
+            val poses=List(rows.length()) { i ->
+                val row=rows.getJSONArray(i)
+                fun v(j:Int)=row.getDouble(j).toFloat()
+                Pose(row.getInt(0),v(1),v(2),v(3),v(4),v(5),v(6),if(row.length()>7) v(7) else v(4))
+            }
+            require(poses.first().sample==0 && poses.last().sample==frames &&
+                poses.zipWithNext().all { (a,b)-> a.sample<b.sample })
+            val jumps=track.getJSONArray("jumps")
+            return Excerpt(rate,frames,List(jumps.length()){jumps.getJSONArray(it).getInt(1)},
+                List(jumps.length()){jumps.getJSONArray(it).getInt(0)},poses)
         }
     }
 }
 
-internal class ExcerptClock private constructor(
-    private val audio: AudioTrack,
-    private val manager: AudioManager,
-    private val focus: AudioFocusRequest,
-    private val excerpt: Excerpt,
-) {
-    private val timestamp = AudioTimestamp()
-    private var nextProbe = 0L
-    private var anchorNanos = 0L
-    private var anchorFrame = 0L
-    private var previousFrame = 0
-
+// MediaPlayer streams the uncompressed asset range; position comes from its media clock.
+internal class ExcerptClock private constructor(private val player: MediaPlayer,
+    private val manager: AudioManager, private val focus: AudioFocusRequest, private val song: Excerpt) {
+    private var finished=false
+    private var previous=0
     fun playedFrames(): Int {
-        val now = System.nanoTime()
-        val head = audio.playbackHeadPosition.coerceIn(0, excerpt.frameCount)
-        if (now >= nextProbe) {
-            if (audio.getTimestamp(timestamp) && timestamp.framePosition > anchorFrame) {
-                anchorFrame = timestamp.framePosition
-                anchorNanos = timestamp.nanoTime
-            }
-            nextProbe = now + if (anchorNanos == 0L) 40_000_000L else 2_000_000_000L
-        }
-        val frame = if (anchorNanos == 0L || head == excerpt.frameCount) {
-            head
-        } else {
-            val predicted = anchorFrame + (now - anchorNanos) * excerpt.sampleRate / 1_000_000_000L
-            predicted.coerceIn((head - 4_800).coerceAtLeast(0).toLong(),
-                (head + 960).toLong()).coerceAtMost(excerpt.frameCount.toLong()).toInt()
-        }
-        previousFrame = maxOf(previousFrame, frame)
-        return previousFrame
+        if (finished) return song.frameCount
+        val stamp=player.timestamp
+        val us = if(stamp!=null && stamp.mediaClockRate>0f) {
+            stamp.anchorMediaTimeUs + ((System.nanoTime()-stamp.anchorSytemNanoTime)*stamp.mediaClockRate/1000).toLong()
+        } else player.currentPosition*1000L
+        previous=maxOf(previous,(us*song.sampleRate/1_000_000).toInt().coerceIn(0,song.frameCount-1))
+        return previous
     }
-
     fun close() {
-        audio.release()
+        player.release()
         manager.abandonAudioFocusRequest(focus)
     }
-
     companion object {
         fun start(context: Context, excerpt: Excerpt, interrupted: () -> Unit): ExcerptClock {
-            val manager = context.getSystemService(AudioManager::class.java)
-            val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+            val manager=context.getSystemService(AudioManager::class.java)
+            val attr=AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
-            val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                .setAudioAttributes(attributes)
-                .setOnAudioFocusChangeListener({ if (it < 0) interrupted() }, Handler(Looper.getMainLooper()))
-                .build()
-            check(manager.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
-            var track: AudioTrack? = null
+            val focus=AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN).setAudioAttributes(attr)
+                .setOnAudioFocusChangeListener({if(it<0) interrupted()},Handler(Looper.getMainLooper())).build()
+            check(manager.requestAudioFocus(focus)==AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+            val player=MediaPlayer()
             try {
-                val audio = AudioTrack.Builder().setAudioAttributes(attributes)
-                    .setAudioFormat(AudioFormat.Builder().setSampleRate(excerpt.sampleRate)
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build())
-                    .setTransferMode(AudioTrack.MODE_STATIC).setBufferSizeInBytes(excerpt.pcm.size)
-                    .build()
-                track = audio
-                check(audio.write(excerpt.pcm, 0, excerpt.pcm.size) == excerpt.pcm.size)
-                audio.play()
-                return ExcerptClock(audio, manager, focus, excerpt)
-            } catch (e: Exception) {
-                track?.release()
+                player.setAudioAttributes(attr)
+                context.assets.openFd("preview/song.wav").use {
+                    player.setDataSource(it.fileDescriptor,it.startOffset,it.length)
+                }
+                player.prepare()
+                val clock=ExcerptClock(player,manager,focus,excerpt)
+                player.setOnCompletionListener { clock.finished=true }
+                player.setOnErrorListener { _,_,_-> interrupted(); true }
+                player.start()
+                return clock
+            } catch (e:Exception) {
+                player.release()
                 manager.abandonAudioFocusRequest(focus)
                 throw e
             }

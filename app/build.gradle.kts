@@ -12,12 +12,14 @@ android {
         applicationId = "com.allenxr.automusicxr"
         minSdk = 35
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.2-preview"
+        versionCode = 4
+        versionName = "0.5-gravity"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters.add("arm64-v8a") }
     }
+
+    androidResources.noCompress += "wav"
 
     buildTypes {
         release {

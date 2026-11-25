@@ -4,15 +4,15 @@ import android.util.Log
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.pico.spatial.ui.design.Button
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.foundation.content.SpatialView
@@ -20,10 +20,11 @@ import com.pico.spatial.ui.foundation.layout.zOffset
 import com.pico.spatial.ui.foundation.material.backgroundMaterial
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 internal const val LOG_TAG = "AutoMusicXR"
-private const val SONG_TITLE = "《与天齐》DJ版"
+private const val HOME_TITLE = "卡点音乐飞车"
 
 @Composable
 fun HomeVolume() {
@@ -69,34 +70,40 @@ fun HomeVolume() {
 
 @Composable
 private fun SongPanel(loading: Boolean, error: String?, onStart: () -> Unit, onCancel: () -> Unit) {
-    var expanded by rememberSaveable { mutableStateOf(false) }
     Column(
-        modifier = Modifier.width(490.dp)
-            .clip(RoundedCornerShape(32.dp))
+        modifier = Modifier
+            .width(780.dp)
+            .height(460.dp)
+            .clip(RoundedCornerShape(44.dp))
             .backgroundMaterial()
-            .padding(36.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+            .padding(horizontal = 64.dp, vertical = 56.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(36.dp, Alignment.CenterVertically),
     ) {
-        Text("AutoMusicXR")
-        Button(
-            modifier = Modifier.fillMaxWidth().testTag("song-picker").semantics {
-                stateDescription = if (expanded) "已展开" else "已收起"
-            },
-            enabled = !loading,
-            onClick = { expanded = !expanded }
-        ) { Text("选歌  ▾") }
-        if (expanded) Button(modifier = Modifier.fillMaxWidth(), onClick = { expanded = false }) {
-            Text(SONG_TITLE)
-        } else {
-            Text(SONG_TITLE)
+        // design-style: user-requested large black title on SpatialUI glass panel
+        Text(
+            text = HOME_TITLE,
+            color = Color(0xFF111111),
+            fontSize = 60.sp,
+            fontWeight = FontWeight.Bold,
+        )
+        if (error != null) {
+            Text(text = error, color = Color(0xFF222222), fontSize = 20.sp)
         }
-        if (error != null) Text(error)
         if (loading) {
-            Text("正在准备赛车和音乐")
-            Button(onClick = onCancel) { Text("取消") }
+            Text(text = "正在准备赛车和音乐…", color = Color(0xFF222222), fontSize = 22.sp)
+            Button(
+                modifier = Modifier.width(220.dp).height(64.dp),
+                onClick = onCancel,
+            ) {
+                Text(text = "取消", fontSize = 22.sp)
+            }
         } else {
-            Button(modifier = Modifier.fillMaxWidth().testTag("start-race"), onClick = onStart) {
-                Text("开始")
+            Button(
+                modifier = Modifier.width(280.dp).height(76.dp).testTag("start-race"),
+                onClick = onStart,
+            ) {
+                Text(text = "开始", fontSize = 28.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }
@@ -107,6 +114,13 @@ private fun RacePlayback(excerpt: Excerpt, onStop: (String?) -> Unit) {
     val context = LocalContext.current
     var scene by remember(excerpt) { mutableStateOf<RaceScene?>(null) }
     var sceneError by remember(excerpt) { mutableStateOf<Exception?>(null) }
+
+    DisposableEffect(scene) {
+        val created = scene
+        onDispose {
+            created?.destroy()
+        }
+    }
 
     LaunchedEffect(sceneError) {
         sceneError?.let {
@@ -119,6 +133,8 @@ private fun RacePlayback(excerpt: Excerpt, onStop: (String?) -> Unit) {
         var clock: ExcerptClock? = null
         try {
             ready.draw(excerpt.poseAt(0), 0, excerpt)
+            // Allow native SpatialPack mesh/texture uploads to settle so frame 0 renders complete PBR geometry
+            delay(700L)
             val active = ExcerptClock.start(context, excerpt) { onStop(null) }
             clock = active
             Log.i(LOG_TAG, "Playback started, frames=" + excerpt.frameCount)
@@ -149,7 +165,7 @@ private fun RacePlayback(excerpt: Excerpt, onStop: (String?) -> Unit) {
     Box(Modifier.fillMaxSize()) {
         SpatialView(modifier = Modifier.fillMaxSize(), initial = { content, _ ->
             try {
-                scene = RaceScene().also { race ->
+                scene = RaceScene(excerpt).also { race ->
                     race.roots.forEach { content.addEntity(it) }
                 }
             } catch (e: Exception) {

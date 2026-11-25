@@ -1,249 +1,436 @@
-"""Compile a complete song into discrete stunt islands in right-handed world coordinates."""
+"""Compile a complete song into continuous 480 Hz MuJoCo rigid-body stunts and PBR Trackmania meshes."""
+
+from __future__ import annotations
 
 import argparse
+from collections import Counter
 import hashlib
 import json
-import math
-import shutil
-import wave
+from math import atan2, degrees, hypot
 from pathlib import Path
+import shutil
+import time
+import wave
 import numpy as np
 
-from scenery import MeshBank, landmarks
-from islands import Piece, schedule, tile_mesh, SPEED, DRAG, G
-from contact import fit_island, ballistic
-from timbre import percussion_map, color_at
-from stunt import bake_finale
 from art import generate_art
+from physics import (
+    COM_CLEARANCE,
+    ColliderBox,
+    SampledState,
+    make_initial_checkpoint,
+    mat_to_quat_wxyz,
+    run_sim,
+    wrap_pi,
+)
+from pieces import (
+    RoadIsland,
+    solve_corkscrew_stunt,
+    solve_corner_strike_stunt,
+    solve_standard_island,
+)
+from planner import build_choreography
+from scenery import (
+    MeshBank,
+    build_island_mesh,
+    build_repeating_below_city_tile,
+    build_sky_rings_and_environment,
+)
 
 
-def rhythm(music):
-    rate = music["sampleRate"]
-    period = rate * 60 / music["estimatedBpm"]
-    peaks = np.array([p["sample"] for p in music["onsets"]])
-    weights = np.array([p["strength"] for p in music["onsets"]])
-    times = [0]
-    # Phase lock each beat locally. Missing transients keep the previous tempo.
-    while times[-1] + period < music["frameCount"] - period / 2:
-        expected = times[-1] + period
-        mask = abs(peaks - expected) < period * 0.19
-        beat = expected
-        if mask.any():
-            offsets = abs(peaks[mask] - expected) / period
-            idx = np.argmax(weights[mask] * np.exp(-6 * offsets))
-            beat = peaks[mask][idx]
-        times.append(int(beat))
-    times.append(music["frameCount"])
-    return times
+def compile_preview(author: Path, output: Path) -> None:
+    t_start = time.perf_counter()
+    music = json.loads((author / "music-map.json").read_text(encoding="utf-8"))
+    vocal = json.loads((author / "vocal-map.json").read_text(encoding="utf-8"))
+    rate = int(music["sampleRate"])
+    frames = int(music["frameCount"])
 
-
-def compile_preview(author, output):
-    music = json.loads((author / "music-map.json").read_text())
-    rate, frames = music["sampleRate"], music["frameCount"]
-    with wave.open(str(author / "song.wav")) as audio:
+    with wave.open(str(author / "song.wav"), "rb") as audio:
         assert audio.getnframes() == frames and audio.getframerate() == rate
         if hashlib.sha256(audio.readframes(frames)).hexdigest() != music["pcmSha256"]:
-            raise ValueError("Audio and music map differ")
-    beats = rhythm(music)
-    vocal = json.loads((author / "vocal-map.json").read_text())
+            raise ValueError("song.wav PCM digest does not match music-map.json")
     if vocal["pcmSha256"] != music["pcmSha256"]:
-        raise ValueError("Vocal map belongs to a different master")
-    colors = percussion_map(author, rate)
-    cycles = schedule(beats, vocal["syllables"], rate, frames, colors)
-    final_start = cycles[-1][2] if cycles else 0
-    origin = (0.0, 0.0, 0.0, 0.0)
-    incoming = (SPEED, 0.0)
-    geometry = MeshBank()
-    poses, jumps, islands, anchors = [], [], [], []
+        raise ValueError("vocal-map.json belongs to a different audio master")
 
-    def record(frame, values):
-        row = [int(frame), *(round(float(v), 6) for v in values)]
-        if poses and poses[-1][0] == frame:
-            poses[-1] = row
+    plans = build_choreography(music, vocal)
+    cp = make_initial_checkpoint(np.zeros(3), yaw=0.0, pitch=0.0, speed=54.0)
+
+    poses: list[list[float | int]] = []
+    jumps: list[tuple[int, int]] = []
+    islands_meta: list[dict] = []
+    anchors: list[dict] = []
+    solved_islands: list[RoadIsland] = []
+    flight_midpoints: list[tuple[np.ndarray, np.ndarray, str]] = []
+    stunt_highlights: list[dict] = []
+
+    prev_heading = 0.0
+
+    def append_states(base_sample: int, end_limit: int, states: list[SampledState]) -> None:
+        nonlocal prev_heading
+        for st in states:
+            sample = min(end_limit, base_sample + int(round(st.t * rate)))
+            pos_ground = st.com - st.rot @ np.array([0.0, COM_CLEARANCE, 0.0])
+            # Convert MuJoCo (w, x, y, z) to PICO Spatial SDK Quat (x, y, z, w)
+            qw, qx, qy, qz = st.quat_wxyz
+            vh = float(hypot(st.vel[0], st.vel[2]))
+            raw_h = atan2(float(st.vel[0]), float(-st.vel[2])) if vh > 2.5 else prev_heading
+            smooth_h = prev_heading + wrap_pi(raw_h - prev_heading)
+            prev_heading = smooth_h
+
+            row = [
+                int(sample),
+                round(float(pos_ground[0]), 4),
+                round(float(pos_ground[1]), 4),
+                round(float(pos_ground[2]), 4),
+                round(float(qx), 6),
+                round(float(qy), 6),
+                round(float(qz), 6),
+                round(float(qw), 6),
+                round(float(smooth_h), 5),
+                round(float(st.susp[0]), 4),
+                round(float(st.susp[1]), 4),
+                round(float(st.susp[2]), 4),
+                round(float(st.susp[3]), 4),
+                1 if st.grounded else 0,
+            ]
+            if poses and poses[-1][0] == sample:
+                poses[-1] = row
+            elif not poses or sample > poses[-1][0]:
+                poses.append(row)
+
+    prev_vocal = False
+    prev_stunt = False
+    for i, plan in enumerate(plans):
+        g_dur = (plan.off_sample - plan.start_sample) / rate
+        f_dur = (plan.land_sample - plan.off_sample) / rate
+        style = "funnel" if (prev_stunt and plan.desired_style != "finish") else plan.desired_style
+        stunt_info: dict = {}
+        solved = None
+
+        # Sculpt rollercoaster vertical profile inside [-25, +55] m using free-flight gravity drops & climbs!
+        cur_y = float(cp.qpos[1])
+        v_est = max(45.0, float(np.linalg.norm(cp.qvel[:3])))
+        level_lip = degrees(np.arcsin(np.clip(9.81 * max(0.4, f_dur) / (2.0 * v_est), -0.35, 0.35)))
+        if plan.section_kind == "buildup":
+            target_y = 32.0
+        elif plan.section_kind in ("drop", "rave_drop"):
+            target_y = -12.0 if (i % 6 < 3) else 24.0
         else:
-            poses.append(row)
+            target_y = 20.0 if ((i // 5) % 2 == 0) else -10.0
+        alt_err = target_y - cur_y
+        max_lip = min(13.5, level_lip + 6.0)
+        e_pitch = float(np.clip(level_lip + alt_err * 0.14, -3.5, max_lip))
+        c_pitch = e_pitch - 2.0
+        if style == "funnel":
+            # Post-stunt catch deck is always flat-to-gently-rising so tires have full grip to straighten out!
+            c_pitch = 0.0
+            e_pitch = max(4.5, level_lip)
 
-    finale = None
-    settle_pitch = 0.0
-    previous_source = "beat"
-    for i, (start, off, on, depart, arrive) in enumerate(
-        [*cycles, (final_start, frames, frames, "end", "end")]
-    ):
-        d = (on - off) / rate
-        entry_color = color_at(colors, start, rate)
-        exit_color = "vocal" if depart == "vocal" else color_at(colors, off, rate)
-        palette = (entry_color, exit_color)
-        island, ground, dynamics, release_speed, release_up = fit_island(
-            i, origin, incoming, (off - start) / rate, d, palette, off == on
+        next_g_dur = (plans[i + 1].off_sample - plans[i + 1].start_sample) / rate if i + 1 < len(plans) else 0.0
+        can_stunt = next_g_dur >= 0.72
+
+        if style == "corkscrew" and f_dur >= 1.0 and can_stunt:
+            roll_dir = 1.0 if (i % 2 == 0) else -1.0
+            solved = solve_corkscrew_stunt(
+                i,
+                cp,
+                g_dur,
+                f_dur,
+                plan.cruise_speed,
+                roll_dir,
+                max(10.5, e_pitch),
+                vocal_accent=prev_vocal,
+                section_kind=plan.section_kind,
+            )
+            if solved is not None:
+                stunt_info = {"stunt": "corkscrew", "barrelTurns": solved[3]["barrelTurns"]}
+
+        elif style == "corner_strike" and f_dur >= 1.15 and can_stunt:
+            solved = solve_corner_strike_stunt(
+                i,
+                cp,
+                g_dur,
+                f_dur,
+                plan.cruise_speed,
+                max(10.5, e_pitch),
+                target_turns=plan.target_spin_turns,
+                vocal_accent=prev_vocal,
+                section_kind=plan.section_kind,
+            )
+            if solved is None and plan.target_spin_turns > 1:
+                solved = solve_corner_strike_stunt(
+                    i,
+                    cp,
+                    g_dur,
+                    f_dur,
+                    plan.cruise_speed,
+                    max(10.5, e_pitch),
+                    target_turns=1,
+                    vocal_accent=prev_vocal,
+                    section_kind=plan.section_kind,
+                )
+            if solved is not None:
+                stunt_info = {
+                    "stunt": "corner_strike",
+                    "spinTurns": solved[3]["spinTurns"],
+                    "impactSample": plan.off_sample + int(round(solved[3]["clipOffsetSec"] * rate)),
+                }
+
+        # End-to-end stunt lookahead: verify the ACTUAL next-island funnel catch stays 100% upright & aligned!
+        if solved is not None and i + 1 < len(plans):
+            s_isl, s_cp_off, _, _ = solved
+            s_air_boxes = (
+                [ColliderBox(f"isl{i}_clip_chk", s_isl.deflector.center, s_isl.deflector.rotation, s_isl.deflector.half_size, 0.02, "clip")]
+                if s_isl.deflector is not None
+                else []
+            )
+            s_cp_land, _, _ = run_sim(s_air_boxes, s_cp_off, f_dur, cruise_speed=plan.cruise_speed, record_stride=16)
+            nxt = plans[i + 1]
+            nxt_f = (nxt.land_sample - nxt.off_sample) / rate
+            nxt_lv = degrees(np.arcsin(np.clip(9.81 * max(0.4, nxt_f) / (2.0 * max(45.0, float(np.linalg.norm(s_cp_land.qvel[:3])))), -0.35, 0.35)))
+            _, nxt_cp_off, nxt_g, _ = solve_standard_island(
+                i + 1,
+                "funnel",
+                s_cp_land,
+                next_g_dur,
+                nxt.cruise_speed,
+                0.0,
+                0.0,
+                max(4.5, nxt_lv),
+                0.0,
+                vocal_accent=True,
+                section_kind=nxt.section_kind,
+            )
+            nxt_end = nxt_g[-1]
+            nxt_v = nxt_end.vel
+            nxt_vh = float(hypot(nxt_v[0], nxt_v[2]))
+            nxt_fwd = -nxt_end.rot[:, 2]
+            nxt_align = float((nxt_fwd[0] * nxt_v[0] + nxt_fwd[2] * nxt_v[2]) / max(1e-4, nxt_vh))
+            nxt_min_up = min(float(s.rot[1, 1]) for s in nxt_g)
+            nxt_late = [s for s in nxt_g if s.t >= 0.55]
+            nxt_late_align = min(
+                (float((-s.rot[0, 2] * s.vel[0] - s.rot[2, 2] * s.vel[2]) / max(1.0, hypot(s.vel[0], s.vel[2]))) for s in nxt_late),
+                default=nxt_align,
+            )
+            nxt_air_ok = True
+            if nxt_f > 0.0:
+                _, nxt_air, _ = run_sim([], nxt_cp_off, nxt_f, cruise_speed=nxt.cruise_speed, record_stride=16)
+                nxt_air_end = nxt_air[-1]
+                av = nxt_air_end.vel
+                a_al = float((-nxt_air_end.rot[0, 2] * av[0] - nxt_air_end.rot[2, 2] * av[2]) / max(1.0, hypot(av[0], av[2])))
+                if min(float(s.rot[1, 1]) for s in nxt_air) < 0.76 or float(nxt_air_end.rot[1, 1]) < 0.86 or a_al < 0.82:
+                    nxt_air_ok = False
+            if nxt_min_up < 0.74 or float(nxt_end.rot[1, 1]) < 0.88 or nxt_align < 0.82 or nxt_late_align < 0.58 or nxt_vh < 38.0 or not nxt_air_ok:
+                solved = None
+                stunt_info = {}
+
+        if solved is None:
+            actual_style = "booster" if style in ("corkscrew", "corner_strike") else style
+            isl, cp_off, g_states, info_g = solve_standard_island(
+                i,
+                actual_style,
+                cp,
+                g_dur,
+                plan.cruise_speed,
+                plan.turn_deg,
+                c_pitch,
+                e_pitch,
+                plan.max_bank_deg,
+                vocal_accent=prev_vocal,
+                section_kind=plan.section_kind,
+            )
+            # Verify BOTH uprightness AND tight forward alignment (zero lingering yaw spin into free flight!)
+            def states_healthy(st_list: list[SampledState], check_air: bool = False, island_style: str = "booster") -> bool:
+                if not st_list:
+                    return False
+                end = st_list[-1]
+                if float(end.rot[1, 1]) < 0.82 or float(np.linalg.norm(end.vel)) < 38.0:
+                    return False
+                ev = end.vel
+                vh = float(hypot(ev[0], ev[2]))
+                if vh > 4.0:
+                    car_fwd = -end.rot[:, 2]
+                    align_req = 0.88 if check_air else 0.92
+                    if float((car_fwd[0] * ev[0] + car_fwd[2] * ev[2]) / vh) < align_req:
+                        return False
+                if not check_air and abs(float(end.angvel[1])) > 0.55:
+                    return False
+                min_up = min(float(s.rot[1, 1]) for s in st_list)
+                # Banked wallrides intentionally lean up to ~40 deg (cos 45 = 0.707, cos 52 = 0.61)
+                up_floor = 0.60 if (not check_air and island_style == "wallride") else (0.74 if check_air else 0.74)
+                if min_up < up_floor:
+                    return False
+                return True
+
+            def check_candidate(cand_cp_off: CarCheckpoint, cand_g: list[SampledState], cand_style: str) -> bool:
+                if not states_healthy(cand_g, check_air=False, island_style=cand_style):
+                    return False
+                if f_dur > 0.0:
+                    _, p_air, _ = run_sim([], cand_cp_off, f_dur, cruise_speed=plan.cruise_speed, record_stride=16)
+                    if not states_healthy(p_air, check_air=True, island_style=cand_style):
+                        return False
+                return True
+
+            if not check_candidate(cp_off, g_states, actual_style):
+                isl, cp_off, g_states, info_g = solve_standard_island(
+                    i,
+                    actual_style,
+                    cp,
+                    g_dur,
+                    plan.cruise_speed,
+                    plan.turn_deg * 0.48,
+                    c_pitch * 0.65,
+                    max(4.0, e_pitch * 0.82),
+                    min(28.0 if actual_style == "wallride" else 14.0, plan.max_bank_deg * 0.65),
+                    vocal_accent=prev_vocal,
+                    section_kind=plan.section_kind,
+                )
+                if not check_candidate(cp_off, g_states, actual_style):
+                    safe_turn = float(np.clip(plan.turn_deg * 0.30, -14.0, 14.0)) if actual_style in ("wallride", "chicane") else 0.0
+                    safe_bank = 20.0 if actual_style == "wallride" else (6.0 if actual_style == "chicane" else 0.0)
+                    isl, cp_off, g_states, info_g = solve_standard_island(
+                        i,
+                        actual_style,
+                        cp,
+                        g_dur,
+                        plan.cruise_speed,
+                        safe_turn,
+                        0.0,
+                        max(4.5, level_lip),
+                        safe_bank,
+                        vocal_accent=prev_vocal,
+                        section_kind=plan.section_kind,
+                    )
+                    if not check_candidate(cp_off, g_states, actual_style):
+                        fallback_style = "funnel" if actual_style == "funnel" else ("finish" if actual_style == "finish" else "booster")
+                        isl, cp_off, g_states, info_g = solve_standard_island(
+                            i,
+                            fallback_style,
+                            cp,
+                            g_dur,
+                            max(58.0, plan.cruise_speed),
+                            0.0,
+                            0.0,
+                            min(7.5, max(3.5, level_lip * 0.78)),
+                            0.0,
+                            vocal_accent=prev_vocal,
+                            section_kind=plan.section_kind,
+                        )
+        else:
+            isl, cp_off, g_states, info_g = solved
+
+        solved_islands.append(isl)
+        append_states(plan.start_sample, plan.off_sample, g_states)
+
+        first_catch_ms = (
+            round(float(info_g["firstCatch"]) * 1000.0, 2)
+            if info_g.get("firstCatch") is not None
+            else 0.0
         )
-        release = ground[-1][1:]
-        island.vocal_catch = previous_source == "vocal"
-        if not i:
-            tile_mesh(geometry, island, Piece("straight", -10.0, 10.0))
-        previous_source = arrive
-        pieces = []
-        for part in island.pieces:
-            # Last rear tire leaves the lip; the front tire meets the far platform first.
-            trim_front = 1.14 if i and part.kind == "catch" else 0.0
-            trim_back = 1.19 if d and part.kind == "lip" else 0.0
-            if part.kind == "finish":
-                trim_back = -1.3
-            visible = Piece(
-                part.kind,
-                part.start + trim_front,
-                part.length - trim_front - trim_back,
-                part.angle,
-            )
-            tile_mesh(geometry, island, visible)
-            pieces.append(
-                dict(
-                    kind=part.kind,
-                    lengthM=round(visible.length, 4),
-                    angleDeg=round(math.degrees(part.angle), 3),
-                )
-            )
-        islands.append(
-            dict(
-                start=start,
-                end=off,
-                pieces=pieces,
-                entryTimbre=entry_color,
-                exitCue=exit_color,
-                vocalCatch=island.vocal_catch,
-                launchPitchDeg=round(math.degrees(release[4]), 3),
-                lipGradeDeg=round(math.degrees(math.atan(island.exit_grade)), 3),
-                lateralTravelM=round(dynamics[0], 4),
-                maxLateralReaction=round(dynamics[1], 3),
-                turnDeg=round(math.degrees(island.angle), 2),
-            )
+        last_wheel_err_ms = (
+            round((float(info_g["lastWheel"]) - g_dur) * 1000.0, 2)
+            if info_g.get("lastWheel") is not None
+            else 0.0
         )
-        for row in ground[::2]:
-            vals = list(row[1:])
-            vals[4] += settle_pitch * (1 + 22 * row[0]) * math.exp(-22 * row[0])
-            record(start + round(row[0] * rate), vals)
-        record(off, release)
-        if d and 4.6 < (frames - off) / rate < 5.5:
-            candidates = sorted(
-                (
-                    v["sample"]
-                    for v in vocal["syllables"]
-                    if 1.8 < (v["sample"] - off) / rate < 2.45
-                ),
-                key=lambda sample: abs((sample - off) / rate - 2.1),
+
+        isl_record = {
+            "index": i,
+            "start": plan.start_sample,
+            "end": plan.off_sample,
+            "style": isl.style,
+            "section": plan.section_kind,
+            "lengthM": round(isl.length, 2),
+            "turnDeg": round(degrees(isl.turn_angle), 2),
+            "bankDeg": round(degrees(isl.max_bank), 1),
+            "vocalCatch": prev_vocal,
+            "firstCatchMs": first_catch_ms,
+            "takeoffErrMs": last_wheel_err_ms,
+            "exitSpeedMps": round(float(np.linalg.norm(g_states[-1].vel)), 2),
+            "solver": "MuJoCo-480Hz",
+        }
+        isl_record.update(stunt_info)
+        islands_meta.append(isl_record)
+        prev_stunt = bool(stunt_info)
+        if stunt_info:
+            stunt_highlights.append({"island": i, "offSample": plan.off_sample, "landSample": plan.land_sample, **stunt_info})
+
+        if f_dur > 0.0:
+            clip_boxes = [b for b in isl.colliders() if b.kind == "clip"]
+            cp_land, air_states, air_info = run_sim(
+                clip_boxes,
+                cp_off,
+                f_dur,
+                cruise_speed=plan.cruise_speed,
+                record_stride=4,
             )
-            for candidate in candidates:
-                try:
-                    stunt_rows, finale = bake_finale(
-                        geometry,
-                        release,
-                        release_speed,
-                        release_up,
-                        off,
-                        frames,
-                        candidate,
-                        rate,
-                    )
-                    break
-                except ValueError:
-                    continue
-            if finale:
-                for sample, values in stunt_rows:
-                    record(sample, values)
-                jumps.append((off, finale["contact"]))
-                anchors.extend(
-                    (
-                        dict(sample=off, source=depart, kind="takeoff"),
-                        dict(
-                            sample=candidate,
-                            source="vocal",
-                            kind="landing",
-                            physicalSample=finale["contact"],
-                        ),
-                    )
-                )
-                islands.append(
-                    dict(
-                        start=finale["contact"],
-                        end=frames,
-                        pieces=[dict(kind="rigidCatch")],
-                        turnDeg=0,
-                        solver="MuJoCo",
-                    )
-                )
-                break
-        if d:
-            jumps.append((off, on))
-            anchors.extend(
-                (
-                    dict(sample=off, source=depart, kind="takeoff"),
-                    dict(sample=on, source=arrive, kind="landing"),
-                )
+            append_states(plan.off_sample, plan.land_sample, air_states)
+            mid_st = air_states[len(air_states) // 2]
+            flight_midpoints.append((mid_st.com.copy(), mid_st.vel.copy(), plan.section_kind))
+
+            jumps.append((plan.off_sample, plan.land_sample))
+            anchors.append({"sample": plan.off_sample, "source": plan.depart_source, "kind": "takeoff"})
+            anchors.append(
+                {
+                    "sample": plan.land_sample,
+                    "source": plan.arrive_source,
+                    "role": plan.arrive_role,
+                    "kind": "landing",
+                }
             )
-            for f in [*range(off + rate // 120, on, rate // 120), on]:
-                record(
-                    f, ballistic(release, release_speed, release_up, (f - off) / rate)
-                )
-            origin = ballistic(release, release_speed, release_up, d)[:4]
-            settle_pitch = release[4] - math.atan2(
-                release_up - G * d, release_speed * math.exp(-DRAG * d)
-            )
-            incoming = (release_speed * math.exp(-DRAG * d), release_up - G * d)
-    if not finale:
-        raise ValueError("No verified finale on this song")
-    # Tile geometry is instanced around the camera in the world X/Z grid.
-    city_tile(geometry)
+            cp = cp_land
+            prev_vocal = plan.arrive_source == "vocal"
+
+    # Ensure exact terminal pose at frameCount
+    if poses[-1][0] < frames:
+        last_copy = list(poses[-1])
+        last_copy[0] = frames
+        poses.append(last_copy)
+
+    # Build PBR 3D meshes + SDF-cleared Cloud-Sea Metropolis!
+    mesh = MeshBank()
+    for isl in solved_islands:
+        build_island_mesh(mesh, isl)
+
+    traj_xyz = np.array([row[1:4] for row in poses], dtype=np.float64)
+    build_sky_rings_and_environment(mesh, solved_islands, traj_xyz, flight_midpoints)
+    below_city_base_y = float(traj_xyz[:, 1].min()) - 92.0
+    build_repeating_below_city_tile(mesh, below_city_base_y)
+
+    # Purge ALL old/legacy .obj and .jpg files so zero stale v0.3 towers can ever clip!
     output.mkdir(parents=True, exist_ok=True)
-    for legacy in ("road.obj", "road-left.obj", "road-right.obj"):
-        (output / legacy).unlink(missing_ok=True)
-    geometry.save(output)
+    for old_file in list(output.glob("*.obj")) + list(output.glob("*.jpg")):
+        old_file.unlink(missing_ok=True)
+
+    written_meshes = sorted(mesh.save(output))
     generate_art(output)
-    track = {key: music[key] for key in ("sampleRate", "frameCount", "pcmSha256")}
-    track.update(
-        schemaMajor=2,
-        poses=poses,
-        jumps=jumps,
-        beats=beats,
-        islands=islands,
-        finale=finale,
-        anchors=anchors,
-    )
-    (output / "track.json").write_text(json.dumps(track, separators=(",", ":")))
+
+    beat_samples = [int(b["sample"]) for b in music["beatGrid"]]
+    track = {
+        "schemaMajor": 3,
+        "sampleRate": rate,
+        "frameCount": frames,
+        "pcmSha256": music["pcmSha256"],
+        "estimatedBpm": music["estimatedBpm"],
+        "cityTileSpan": 230.0,
+        "meshes": written_meshes,
+        "poses": poses,
+        "jumps": jumps,
+        "beats": beat_samples,
+        "sections": music["sections"],
+        "islands": islands_meta,
+        "stunts": stunt_highlights,
+        "anchors": anchors,
+    }
+    (output / "track.json").write_text(json.dumps(track, separators=(",", ":")), encoding="utf-8")
     shutil.copyfile(author / "song.wav", output / "song.wav")
+
+    style_counts = dict(Counter(m["style"] for m in islands_meta))
+    elapsed = time.perf_counter() - t_start
     print(
-        f"{frames/rate:.3f}s, {len(islands)} islands, {len(jumps)} flights, "
-        f"{sum(a['source']=='vocal' for a in anchors)} vocal anchors"
+        f"Compiled {frames/rate:.2f}s in {elapsed:.1f}s | {len(islands_meta)} MuJoCo islands {style_counts} | "
+        f"{len(jumps)} flights | {len(stunt_highlights)} aerial stunts | "
+        f"y=[{traj_xyz[:,1].min():.1f}, {traj_xyz[:,1].max():.1f}]m"
     )
-
-
-def city_tile(mesh):
-    import random
-
-    rng = random.Random(142)
-    for row in range(5):
-        for col in range(5):
-            bx, bz = col * 43 + 8 + rng.uniform(-5, 5), row * 43 + 8 + rng.uniform(
-                -5, 5
-            )
-            w, d = rng.uniform(14, 25), rng.uniform(12, 26)
-            h = rng.uniform(33, 72)
-            y = -88
-            front = rng.choice(("glass", "pearl", "slate"))
-            mesh.block(bx, y, bz, w, h, d, front, "shade", "roof")
-            mesh.block(bx, y + h, bz, w * 0.68, 2.3, d * 0.63, "pearl", "shade", "roof")
-            for floor in range(6, int(h), 4):
-                mesh.block(
-                    bx, y + floor, bz, w + 0.25, 0.68, d + 0.25, "band", "band", "roof"
-                )
-            for side in (-0.32, 0.32):
-                mesh.block(
-                    bx + side * w, y, bz + d / 2, 0.4, h, 0.4, "pearl", "shade", "roof"
-                )
-            if h > 63:
-                mesh.block(bx, y + h + 2, bz, 0.7, 7, 0.7, "pearl", "shade", "roof")
-    mesh.block(106, -90, 106, 215, 1, 215, "ground", "ground", "ground")
-    for i in range(5):
-        mesh.block(i * 43 - 12, -88.9, 106, 4, 0.05, 215, "street", "street", "street")
-        mesh.block(106, -88.9, i * 43 - 12, 215, 0.05, 4, "street", "street", "street")
 
 
 if __name__ == "__main__":

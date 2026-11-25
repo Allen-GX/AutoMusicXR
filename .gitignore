@@ -47,3 +47,5 @@ app/src/main/assets/preview/
 .env
 .env.*
 .kotlin/
+.vibelab/
+.vibelab/

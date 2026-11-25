@@ -12,8 +12,8 @@ android {
         applicationId = "com.allenxr.automusicxr"
         minSdk = 35
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.5-gravity"
+        versionCode = 5
+        versionName = "1.0-mujoco-pbr"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters.add("arm64-v8a") }

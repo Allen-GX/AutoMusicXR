@@ -1,0 +1,34 @@
+app:
+  name: "卡点音乐飞车"
+  slogan: "零操作全曲刚体物理，看超跑踩着鼓点在晴空云海间飞驰"
+  description: |
+    《卡点音乐飞车》（AutoMusicXR）是一款 PICO OS 6 空间视窗音乐节奏飞车观赏应用。打开应用点击“开始”，即可透过立体 Portal 视窗观看高速超跑在蔚蓝晴空、立体 3D 积云云海与摩天楼群之间自动飞驰，精准踩着 128 BPM 鼓点与人声起音完成腾空、高倾角墙面弯与空中双周擦板平转特技。
+
+    - 全曲 480 Hz MuJoCo 刚体物理：74 座模块化赛道岛与 73 次飞跃均由四轮独立悬架刚体连续仿真，零磁吸、零倒车、零穿模。
+    - 音乐曲式与咬字卡点：通过谐波打击分离与 UVR 人声分轨精准锁定 128.0 BPM 节拍、18 个曲式段落与人声起音。
+    - 全 PBR 晴空云海奇观：红色双箭头加速跳台、蓝白高倾角墙面弯、悬浮擦板与漏斗接车台，配合三光源 PBR 材质与 13.5° 追尾镜头。
+    - 极简零操作交互：首页大号 SpatialUI 玻璃面板一键开始，播放全程支持左上角随时退出与无泄漏重播。
+  tags: [ "影音娱乐" ]
+  category: game
+  icon: vibelab-assets/icon.jpg
+  landscape: vibelab-assets/landscape.jpg
+  detail_images:
+    - vibelab-assets/detail-1.jpg
+    - vibelab-assets/detail-2.jpg
+    - vibelab-assets/detail-3.jpg
+  videos: []
+version:
+  name: V1.0.0
+  notes: |
+    - 全曲 155.75 秒重构为 480 Hz MuJoCo 四轮独立悬架刚体物理，含 74 座赛道岛与 5 处空中双周擦板平转特技。
+    - 重写音频节拍与 UVR 人声咬字分析，锁定 128.0 BPM 与 18 个曲式段落，离线落地 P95 误差 10.4 ms。
+    - 全面升级带法线 PBR 赛道/超跑/摩天楼材质、封闭蔚蓝晴空球与立体 3D 积云云海，实现环境零穿模。
+    - 替换紫霓虹音符飞车应用图标，精简首页为大号 SpatialUI 玻璃面板（“卡点音乐飞车”+“开始”按钮）。
+build:
+  repo_url: https://github.com/Allen-GX/AutoMusicXR
+  repo_visibility: private
+  tech_stack: android_spatial
+  ai_tool: Antigravity
+  ai_model: Gemini
+  features: [ none ]
+  teammates: []

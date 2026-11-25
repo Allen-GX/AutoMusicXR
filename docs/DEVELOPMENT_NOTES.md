@@ -2,6 +2,20 @@
 
 接手时先看最近一条记录。每次提交在顶部追加日期、改变的选择、证据、仍未验证的部分和下次最小实验。能影响用户体验或使用方式的结论，同步回 [PRD](PRD.md) 和 [README](../README.md)；数据边界有变化，同时修订[技术方案](ARCHITECTURE.md)。
 
+## 2026-11-25 · v1.0 全曲 MuJoCo 刚体物理、128 BPM 曲式编排与云海城市 PBR 重构
+
+- **根因诊断与架构重构**。复盘 v0.5（基线 `e383a2a`）四项核心缺陷并彻底重写离线管线与端上渲染：
+  1. 物理层废除旧解析近似 `contact.py`、`islands.py`、`stunt.py`，新建连续 480 Hz MuJoCo 4.0.1（`cone="pyramidal"`, `integrator="implicitfast"`）四轮独立悬架 + 自由滚动胶囊轮胎模型（`tools/trackgen/physics.py`），并将气动下压力限定为前后双轴同时接地时生效（彻底消除起跳沿车头下栽翻转）；使用 `atan2` 全角回正与漏斗接车高抓地制动（48,000 N·m），确保双周平转空翻落地后 `0.22s` 内稳稳回正且永不卡在 180° 倒车死点。
+  2. 音频分析层重写 `tools/analyze_preview.py` 与 `tools/analyze_vocals.py`，通过 PyTorch STFT HPSS 谐波打击分离 + Ellis 动态规划节拍追踪消除旧版 127.66 BPM 漂移，精确锁定 **128.0 BPM**（332 拍，18 个 EDM 段落：intro/verse/buildup/drop/rave_drop/breakdown/outro）及 31 个 UVR 人声乐句 / 442 个咬字候选，由 `tools/trackgen/planner.py` 按曲式段落与重拍编排赛道原型。
+  3. 赛道与特技层重写 `tools/trackgen/pieces.py`，全曲生成 **74 座 MuJoCo 赛道岛**（42 加速跳台 / 12 S弯 / 4 高倾角蓝白墙面弯 / 10 节奏短跳 / 5 漏斗接车台 / 1 终点）、73 次飞跃与 **5 处飞行平面法向对齐的空中擦板双周平转特技**（1.73–1.87 圈，`airUp ≈ 0.99`，车速 54–62 m/s）。
+  4. 渲染与场景层彻底清理旧版 v0.3 残留 `tower*.obj` 导致的穿模建筑，重写 `tools/trackgen/scenery.py` 与 `art.py` 为全带顶点法线 `vn` 的 PBR 网格、封闭 380 m 蔚蓝晴空球、多瓣立体 3D 积云云海与全轨迹 3D SDF 严格净空摩天楼群；端上 `Excerpt.kt` / `RaceScene.kt` 升级至 `schemaMajor = 3` 四元数 Slerp + 四轮悬架实时驱动 + 三光源 PBR 材质 + `13.5°` 低追尾视口，并在 `HomeVolume.kt` 补齐 `DisposableEffect` 实体销毁与 700 ms 预热，避免退出泄漏与首帧空白。
+- **离线验证证据（桌面实测）**。`python tools/trackgen/verify.py` 全部通过：`74 MuJoCo islands | 73 flights | 5 stunts | Landing P95 = 10.4 ms | Gravity median = 9.79 m/s²`；18,845 帧全曲 **0 接地翻车、0 倒车、0 意外空翻**；两组反事实物理对照通过（移除槽壁转向 7.7° vs 0.24°；移除空中擦板空转 1.86 圈 vs 0.0000 圈）；全网格含 `vn` 法线且无旧版残留 OBJ，建筑水平净空 > 14 m、底层城市净空 > 25 m。
+- **模拟器验证证据（PICO Emulator 6.2.1 / SpaceOS 6.2.1）**。
+  - 首轮模拟器截图中目视发现 4 个问题并全部修完复测：旧版 S 弯导致倒车/翻车（已由全曲姿态门禁彻底清零）、天球地平线偏米黄（改为 Trackmania 蔚蓝晴空）、方块状云块（改为多瓣立体 3D 积云）、俯角 21° 偏陡（调低为 13.5° 追尾机位）及每帧材质日志刷屏（已做变化阈值节流）。
+  - 最终 `app-debug.apk`（`versionCode = 5`, `versionName = "1.0-mujoco-pbr"`）通过 `pico-cli accessibility project-audit` 与 `runtime-audit`（0 error）、`check_experimental_api_opt_in.py`（PASS）；在 `emulator-5554` 实测点击“开始”播放、连续触发落地、点击“退出”返回选歌并再次重播均无 `AndroidRuntime:E` 崩溃；1920×1080 空间截图（`build/evidence/v10-*.png`）与 10 秒实录视频（`build/evidence/AutoMusicXR-v1.0-gameplay.mp4`）已目视核对构图、车体朝向、双周空中擦板平转、蓝白漏斗接车与零建筑穿模。交付包为 `build/delivery/AutoMusicXR-v1.0-mujoco-pbr.zip`。
+- **图标与极简首页打磨**。替换全套应用图标（`ic_spatial_launcher.png`、`ic_launcher_foreground.png`、`icon_3d_layer_0/1.png`，去白边无缝暗紫渐变填充），并将首页 `HomeVolume.kt` 精简为大号 SpatialUI 玻璃背景板（居中黑色大字“卡点音乐飞车” + “开始”按钮，移除选歌控件）；已完成 `assembleDebug` 重编、A11Y 静态审计（0 error）与交付包刷新。
+- **仍未验证（待实体 PICO OS 6 头显）**。真机 72 Hz 连续三遍播放帧耗时 P95/P99 与热稳定、外录扬声器实际声画同步偏移（核准 `VISUAL_LEAD_US = 12 ms`）、真机 1.94 × 1.44 m Portal 实际物理尺寸与双眼探身视差，以及 3 名初见者盲听盲测卡点评审。
+
 ## 2026-11-24 · v0.5 槽壁导向与偏心碰撞
 
 - 旧版在平面圆弧上直接取切线作为车头方向，且空中让车头随速度俯仰，产生了自行打方向和被轨道吸附的观感。现在普通段积分横向运动；同一入弯条件下，移除槽壁后车沿原方向滑出。特技段把车壳姿态和重心速度分别输出，镜头只追后者。

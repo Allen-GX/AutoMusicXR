@@ -19,12 +19,11 @@ app:
     - vibelab-assets/detail-3.jpg
   videos: []
 version:
-  name: V1.0.0
+  name: V1.0.1
   notes: |
-    - 全曲 155.75 秒重构为 480 Hz MuJoCo 四轮独立悬架刚体物理，含 74 座赛道岛与 5 处空中双周擦板平转特技。
-    - 重写音频节拍与 UVR 人声咬字分析，锁定 128.0 BPM 与 18 个曲式段落，离线落地 P95 误差 10.4 ms。
-    - 全面升级带法线 PBR 赛道/超跑/摩天楼材质、封闭蔚蓝晴空球与立体 3D 积云云海，实现环境零穿模。
-    - 替换紫霓虹音符飞车应用图标，精简首页为大号 SpatialUI 玻璃面板（“卡点音乐飞车”+“开始”按钮）。
+    - 内置完整授权音频与全曲 480 Hz MuJoCo 刚体赛道资产至安装包，云端构建开箱即玩。
+    - 首页大号 SpatialUI 玻璃面板新增“该游戏无需操作，欣赏视觉与音乐的卡点即可。”提示语。
+    - 全曲含 74 座模块化赛道岛、5 处空中双周擦板平转特技、全 PBR 晴空云海与零穿模摩天楼群。
 build:
   repo_url: https://github.com/Allen-GX/AutoMusicXR
   repo_visibility: private

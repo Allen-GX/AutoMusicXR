@@ -25,6 +25,7 @@ import kotlinx.coroutines.withContext
 
 internal const val LOG_TAG = "AutoMusicXR"
 private const val HOME_TITLE = "卡点音乐飞车"
+private const val HOME_SUBTITLE = "该游戏无需操作，欣赏视觉与音乐的卡点即可。"
 
 @Composable
 fun HomeVolume() {
@@ -86,6 +87,12 @@ private fun SongPanel(loading: Boolean, error: String?, onStart: () -> Unit, onC
             color = Color(0xFF111111),
             fontSize = 60.sp,
             fontWeight = FontWeight.Bold,
+        )
+        Text(
+            text = HOME_SUBTITLE,
+            color = Color(0xFF222222),
+            fontSize = 24.sp,
+            fontWeight = FontWeight.Medium,
         )
         if (error != null) {
             Text(text = error, color = Color(0xFF222222), fontSize = 20.sp)

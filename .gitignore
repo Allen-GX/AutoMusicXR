@@ -36,9 +36,9 @@ google-services.json
 .venv/
 __pycache__/
 local-media/
-app/src/main/assets/preview/
 *.mp3
 *.wav
+!app/src/main/assets/preview/song.wav
 *.pcm
 *.flac
 *.m4a

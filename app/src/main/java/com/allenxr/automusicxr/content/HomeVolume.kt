@@ -182,18 +182,21 @@ private fun RacePlayback(excerpt: Excerpt, onStop: (String?) -> Unit) {
                 sceneError = e
             }
         })
-        RhythmHudOverlay(
+        RhythmHudCard(
             excerpt = excerpt,
             frameProvider = { currentFrame },
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 44.dp)
+                .zOffset { 420.dp.toPx() },
         )
         Button(
             modifier = Modifier.align(Alignment.TopStart).padding(52.dp)
-                .zOffset { 380.dp.toPx() }.width(130.dp).testTag("exit-race"),
+                .zOffset { 420.dp.toPx() }.width(200.dp).height(76.dp).testTag("exit-race"),
             onClick = {
                 Log.i(LOG_TAG, "Playback exited")
                 onStop(null)
             }
-        ) { Text("退出") }
+        ) { Text("退出", fontSize = 28.sp, fontWeight = FontWeight.SemiBold) }
     }
 }

@@ -12,8 +12,8 @@ android {
         applicationId = "com.allenxr.automusicxr"
         minSdk = 35
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.1.0-beat13-rhythm-hud"
+        versionCode = 8
+        versionName = "2.0.0-beatsaber-stunt"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters.add("arm64-v8a") }

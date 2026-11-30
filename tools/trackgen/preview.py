@@ -111,24 +111,23 @@ def compile_preview(author: Path, output: Path) -> None:
         stunt_info: dict = {}
         solved = None
 
-        # Sculpt rollercoaster vertical profile inside [-25, +55] m using free-flight gravity drops & climbs!
+        # Sculpt dramatic Trackmania / GTA5 rollercoaster vertical profile inside [-35, +80] m!
         cur_y = float(cp.qpos[1])
         v_est = max(45.0, float(np.linalg.norm(cp.qvel[:3])))
-        level_lip = degrees(np.arcsin(np.clip(9.81 * max(0.4, f_dur) / (2.0 * v_est), -0.35, 0.35)))
+        level_lip = degrees(np.arcsin(np.clip(9.81 * max(0.4, f_dur) / (2.0 * v_est), -0.42, 0.42)))
         if plan.section_kind == "buildup":
-            target_y = 32.0
+            target_y = 52.0
         elif plan.section_kind in ("drop", "rave_drop"):
-            target_y = -12.0 if (i % 6 < 3) else 24.0
+            target_y = -24.0 if (i % 6 < 3) else 42.0
         else:
-            target_y = 20.0 if ((i // 5) % 2 == 0) else -10.0
+            target_y = 36.0 if ((i // 5) % 2 == 0) else -18.0
         alt_err = target_y - cur_y
-        max_lip = min(13.5, level_lip + 6.0)
-        e_pitch = float(np.clip(level_lip + alt_err * 0.14, -3.5, max_lip))
-        c_pitch = e_pitch - 2.0
+        max_lip = min(16.0, level_lip + 7.5)
+        e_pitch = float(np.clip(level_lip + alt_err * 0.14 + (2.0 if style == "rhythm" else 0.0), -4.5, max_lip))
+        c_pitch = e_pitch - 2.5
         if style == "funnel":
-            # Post-stunt catch deck is always flat-to-gently-rising so tires have full grip to straighten out!
             c_pitch = 0.0
-            e_pitch = max(4.5, level_lip)
+            e_pitch = max(5.5, level_lip)
 
         next_g_dur = (plans[i + 1].off_sample - plans[i + 1].start_sample) / rate if i + 1 < len(plans) else 0.0
         next_is_finish = (i + 1 < len(plans) and plans[i + 1].desired_style == "finish")
@@ -151,38 +150,79 @@ def compile_preview(author: Path, output: Path) -> None:
                 stunt_info = {"stunt": "corkscrew", "barrelTurns": solved[3]["barrelTurns"]}
 
         elif style == "corner_strike" and f_dur >= 1.15 and can_stunt:
-            solved = solve_corner_strike_stunt(
-                i,
-                cp,
-                g_dur,
-                f_dur,
-                plan.cruise_speed,
-                max(10.5, e_pitch),
-                target_turns=plan.target_spin_turns,
-                vocal_accent=prev_vocal,
-                section_kind=plan.section_kind,
-            )
-            if solved is None and plan.target_spin_turns > 1:
-                solved = solve_corner_strike_stunt(
+            turn_candidates = [plan.target_spin_turns, 1] if plan.target_spin_turns > 1 else [1]
+            for turns_try in turn_candidates:
+                cand = solve_corner_strike_stunt(
                     i,
                     cp,
                     g_dur,
                     f_dur,
                     plan.cruise_speed,
                     max(10.5, e_pitch),
-                    target_turns=1,
+                    target_turns=turns_try,
                     vocal_accent=prev_vocal,
                     section_kind=plan.section_kind,
                 )
-            if solved is not None:
-                stunt_info = {
-                    "stunt": "corner_strike",
-                    "spinTurns": solved[3]["spinTurns"],
-                    "impactSample": plan.off_sample + int(round(solved[3]["clipOffsetSec"] * rate)),
-                }
+                if cand is None:
+                    continue
+                # Verify the ACTUAL next-island funnel catch stays 100% upright & aligned!
+                ok_funnel = True
+                if i + 1 < len(plans):
+                    s_isl, s_cp_off, _, _ = cand
+                    s_air_boxes = (
+                        [ColliderBox(f"isl{i}_clip_chk", s_isl.deflector.center, s_isl.deflector.rotation, s_isl.deflector.half_size, 0.02, "clip")]
+                        if s_isl.deflector is not None
+                        else []
+                    )
+                    s_cp_land, _, _ = run_sim(s_air_boxes, s_cp_off, f_dur, cruise_speed=plan.cruise_speed, record_stride=16)
+                    nxt = plans[i + 1]
+                    nxt_f = (nxt.land_sample - nxt.off_sample) / rate
+                    nxt_lv = degrees(np.arcsin(np.clip(9.81 * max(0.4, nxt_f) / (2.0 * max(45.0, float(np.linalg.norm(s_cp_land.qvel[:3])))), -0.35, 0.35)))
+                    _, nxt_cp_off, nxt_g, _ = solve_standard_island(
+                        i + 1,
+                        "funnel",
+                        s_cp_land,
+                        next_g_dur,
+                        nxt.cruise_speed,
+                        0.0,
+                        0.0,
+                        max(4.5, nxt_lv),
+                        0.0,
+                        vocal_accent=True,
+                        section_kind=nxt.section_kind,
+                    )
+                    nxt_end = nxt_g[-1]
+                    nxt_v = nxt_end.vel
+                    nxt_vh = float(hypot(nxt_v[0], nxt_v[2]))
+                    nxt_fwd = -nxt_end.rot[:, 2]
+                    nxt_align = float((nxt_fwd[0] * nxt_v[0] + nxt_fwd[2] * nxt_v[2]) / max(1e-4, nxt_vh))
+                    nxt_min_up = min(float(s.rot[1, 1]) for s in nxt_g)
+                    nxt_late = [s for s in nxt_g if s.t >= 0.55]
+                    nxt_late_align = min(
+                        (float((-s.rot[0, 2] * s.vel[0] - s.rot[2, 2] * s.vel[2]) / max(1.0, hypot(s.vel[0], s.vel[2]))) for s in nxt_late),
+                        default=nxt_align,
+                    )
+                    nxt_air_ok = True
+                    if nxt_f > 0.0:
+                        _, nxt_air, _ = run_sim([], nxt_cp_off, nxt_f, cruise_speed=nxt.cruise_speed, record_stride=16)
+                        nxt_air_end = nxt_air[-1]
+                        av = nxt_air_end.vel
+                        a_al = float((-nxt_air_end.rot[0, 2] * av[0] - nxt_air_end.rot[2, 2] * av[2]) / max(1.0, hypot(av[0], av[2])))
+                        if min(float(s.rot[1, 1]) for s in nxt_air) < 0.76 or float(nxt_air_end.rot[1, 1]) < 0.86 or a_al < 0.82:
+                            nxt_air_ok = False
+                    if nxt_min_up < 0.74 or float(nxt_end.rot[1, 1]) < 0.88 or nxt_align < 0.82 or nxt_late_align < 0.58 or nxt_vh < 38.0 or not nxt_air_ok:
+                        ok_funnel = False
+                if ok_funnel:
+                    solved = cand
+                    stunt_info = {
+                        "stunt": "corner_strike",
+                        "spinTurns": cand[3]["spinTurns"],
+                        "impactSample": plan.off_sample + int(round(cand[3]["clipOffsetSec"] * rate)),
+                    }
+                    break
 
-        # End-to-end stunt lookahead: verify the ACTUAL next-island funnel catch stays 100% upright & aligned!
-        if solved is not None and i + 1 < len(plans):
+        # End-to-end stunt lookahead for non-corner_strike stunts (e.g. corkscrew)
+        if solved is not None and style != "corner_strike" and i + 1 < len(plans):
             s_isl, s_cp_off, _, _ = solved
             s_air_boxes = (
                 [ColliderBox(f"isl{i}_clip_chk", s_isl.deflector.center, s_isl.deflector.rotation, s_isl.deflector.half_size, 0.02, "clip")]
@@ -317,7 +357,7 @@ def compile_preview(author: Path, output: Path) -> None:
                         section_kind=plan.section_kind,
                     )
                     if not check_candidate(cp_off, g_states, actual_style):
-                        fallback_style = "funnel" if actual_style == "funnel" else ("finish" if actual_style == "finish" else "booster")
+                        fallback_style = "finish" if actual_style == "finish" else "funnel"
                         isl, cp_off, g_states, info_g = solve_standard_island(
                             i,
                             fallback_style,
@@ -326,7 +366,7 @@ def compile_preview(author: Path, output: Path) -> None:
                             max(58.0, plan.cruise_speed),
                             0.0,
                             0.0,
-                            min(7.5, max(3.5, level_lip * 0.78)),
+                            min(5.5, max(2.5, level_lip * 0.70)),
                             0.0,
                             vocal_accent=prev_vocal,
                             section_kind=plan.section_kind,

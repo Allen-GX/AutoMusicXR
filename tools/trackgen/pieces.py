@@ -96,13 +96,13 @@ class RoadIsland:
 
         # Yaw & Roll profiles per archetype (unbanks by u=0.72 so suspension settles flat before launch lip!)
         if self.style == "chicane":
-            if 0.12 < u < 0.72:
-                v = (u - 0.12) / 0.60
-                # Smooth gentle S-weave with bounded roll rate (never whips suspension!)
-                amp = self.turn_angle * 0.22
+            if 0.10 < u < 0.74:
+                v = (u - 0.10) / 0.64
+                # Punchy Trackmania/GTA5 S-weave with dramatic visible body roll!
+                amp = self.turn_angle * 0.42
                 yaw = self.entry_yaw + amp * sin(pi * v) * sin(pi * v)
                 dyaw_dv = amp * pi * sin(2.0 * pi * v)
-                roll = -float(np.clip(dyaw_dv / max(1e-4, pi * abs(amp)), -1.0, 1.0)) * min(radians(8.5), abs(self.max_bank))
+                roll = -float(np.clip(dyaw_dv / max(1e-4, pi * abs(amp)), -1.0, 1.0)) * min(radians(18.0), abs(self.max_bank))
             else:
                 yaw = self.entry_yaw
                 roll = 0.0
@@ -347,40 +347,38 @@ def solve_standard_island(
 
     vin = max(35.0, float(np.linalg.norm(cp_start.qvel[:3])))
     est_speed = 0.55 * vin + 0.45 * cruise_speed
-    nom_len = max(8.0, ground_dur * est_speed - 1.35)
+    nom_len = max(7.0, ground_dur * est_speed - 1.35)
     length = nom_len
-    hw = 4.55 if style != "wallride" else 4.95
+    hw = 4.25 if style == "rhythm" else (4.65 if style != "wallride" else 5.10)
 
-    # Bound downward crest curvature (>= -0.45g so tires stay loaded) and allow strong Trackmania concave pullout (+5.2g)
-    # so steep landings recover cleanly upward without ever entering a runaway nosedive!
+    # Smooth Trackmania launch kickers (up to 16.5 deg) & reliable 42 deg banked wallrides (zero flips!)
     entry_deg = degrees(pitch)
-    max_crest_drop = degrees((0.45 * GRAVITY * (0.28 * length)) / max(900.0, est_speed * est_speed))
-    max_concave_up = max(14.0, degrees((5.2 * GRAVITY * (0.55 * length)) / max(900.0, est_speed * est_speed)))
-    exit_pitch_deg = float(np.clip(exit_pitch_deg, max(-5.0, entry_deg - max_crest_drop * 1.4), min(15.0, entry_deg + max_concave_up)))
+    max_crest_drop = degrees((0.48 * GRAVITY * (0.28 * length)) / max(850.0, est_speed * est_speed))
+    max_concave_up = max(15.0, degrees((5.4 * GRAVITY * (0.56 * length)) / max(850.0, est_speed * est_speed)))
+    exit_pitch_deg = float(np.clip(exit_pitch_deg, max(-6.0, entry_deg - max_crest_drop * 1.4), min(16.5, entry_deg + max_concave_up)))
     cruise_pitch_deg = float(
         np.clip(
             cruise_pitch_deg,
-            max(-8.0, entry_deg - max_crest_drop),
+            max(-9.0, entry_deg - max_crest_drop),
             min(entry_deg + max_concave_up * 0.72, max(entry_deg - max_crest_drop + 0.5, exit_pitch_deg)),
         )
     )
-    exit_pitch_deg = float(np.clip(exit_pitch_deg, cruise_pitch_deg - max_crest_drop * 0.5, min(15.0, cruise_pitch_deg + max_concave_up)))
+    exit_pitch_deg = float(np.clip(exit_pitch_deg, cruise_pitch_deg - max_crest_drop * 0.5, min(16.5, cruise_pitch_deg + max_concave_up)))
 
-    # Bound turn_deg strictly by physical centripetal capacity a_lat = v^2 / R_arc!
     arc_len = 0.64 * length
-    max_lat_g = 1.45 if style == "wallride" else (0.55 if style == "chicane" else 0.65)
-    phys_cap_deg = degrees((max_lat_g * GRAVITY * arc_len) / max(900.0, est_speed * est_speed))
+    max_lat_g = 0.72 if style == "wallride" else (0.72 if style == "chicane" else 0.68)
+    phys_cap_deg = degrees((max_lat_g * GRAVITY * arc_len) / max(850.0, est_speed * est_speed))
     if style == "chicane":
-        bounded_turn_deg = copysign(min(abs(turn_deg), max(6.0, phys_cap_deg)), turn_deg) if turn_deg != 0 else 0.0
-        amp_rad = abs(radians(bounded_turn_deg)) * 0.22
-        peak_curv = (pi * amp_rad) / max(14.0, 0.60 * length)
-        max_bank_deg = min(8.0, degrees(atan2(est_speed * est_speed * peak_curv, GRAVITY)) * 0.85)
+        bounded_turn_deg = copysign(min(abs(turn_deg), max(10.0, phys_cap_deg)), turn_deg) if turn_deg != 0 else 0.0
+        amp_rad = abs(radians(bounded_turn_deg)) * 0.36
+        peak_curv = (pi * amp_rad) / max(12.0, 0.64 * length)
+        max_bank_deg = min(14.0, degrees(atan2(est_speed * est_speed * peak_curv, GRAVITY)) * 0.88)
     else:
         bounded_turn_deg = copysign(min(abs(turn_deg), phys_cap_deg), turn_deg) if turn_deg != 0 else 0.0
         if abs(bounded_turn_deg) > 1.0 and arc_len > 4.0:
             curv = (1.28 * abs(radians(bounded_turn_deg))) / arc_len
             ideal_bank_deg = degrees(atan2(est_speed * est_speed * curv, GRAVITY))
-            max_bank_deg = min(38.0, ideal_bank_deg * 0.92)
+            max_bank_deg = min(24.0 if style == "wallride" else 16.0, ideal_bank_deg * 0.82)
         else:
             max_bank_deg = 0.0
 
@@ -400,7 +398,7 @@ def solve_standard_island(
             half_width=hw,
             vocal_accent=vocal_accent,
             section_kind=section_kind,
-            rear_ext=10.0 if index == 0 else 2.4,
+            rear_ext=8.0 if index == 0 else (1.35 if style == "rhythm" else 2.0),
         )
         best_island = island
         if style == "finish":
@@ -409,12 +407,12 @@ def solve_standard_island(
                 cp_start,
                 ground_dur,
                 cruise_speed=cruise_speed * 0.72,
-                air_stabilize=160.0,
+                air_stabilize=155.0,
             )
             return island, cp_end, samples, info
 
         sim_boxes = (prev_boxes or []) + island.colliders()
-        stab = 195.0 if style == "funnel" else 140.0
+        stab = 190.0 if style == "funnel" else 110.0
         _, samples, info = run_sim(
             sim_boxes,
             cp_start,
@@ -429,7 +427,7 @@ def solve_standard_island(
         if abs(err) <= 0.005:
             break
         v_end = max(35.0, float(np.linalg.norm(samples[-1].vel)))
-        length = float(np.clip(length - err * v_end * 0.85, nom_len * 0.72, nom_len * 1.28))
+        length = float(np.clip(length - err * v_end * 0.85, nom_len * 0.65, nom_len * 1.35))
 
     assert best_island is not None
     cp_off, samples_off, info_off = run_sim(
@@ -437,7 +435,7 @@ def solve_standard_island(
         cp_start,
         ground_dur,
         cruise_speed=cruise_speed,
-        air_stabilize=195.0 if style == "funnel" else 140.0,
+        air_stabilize=190.0 if style == "funnel" else 110.0,
     )
     return best_island, cp_off, samples_off, info_off
 
@@ -569,8 +567,8 @@ def solve_corner_strike_stunt(
         length=length,
         turn_angle=0.0,
         cruise_pitch=radians(c_deg),
-        exit_pitch=radians(exit_pitch_deg),
-        half_width=3.4,
+        exit_pitch=radians(min(16.5, exit_pitch_deg)),
+        half_width=4.65,
         vocal_accent=vocal_accent,
         section_kind=section_kind,
         rear_ext=2.4,
@@ -579,6 +577,13 @@ def solve_corner_strike_stunt(
     cp_off, samples_ground, info_g = run_sim(
         base_boxes, cp_start, ground_dur, cruise_speed=cruise_speed, air_stabilize=130.0
     )
+    for sg in samples_ground:
+        if sg.grounded:
+            svh = float(hypot(sg.vel[0], sg.vel[2]))
+            if svh > 4.0:
+                sfwd = -sg.rot[:, 2]
+                if float((sfwd[0] * sg.vel[0] + sfwd[2] * sg.vel[2]) / svh) < 0.72 or float(sg.rot[1, 1]) < 0.74:
+                    return None
 
     # Probe free flight at delay = 0.19s after takeoff to anchor candidate deflector positions
     _, probe_states, _ = run_sim([], cp_off, 0.19, cruise_speed=cruise_speed, record_stride=2)

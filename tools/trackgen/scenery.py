@@ -393,11 +393,9 @@ def build_sky_rings_and_environment(
     trajectory_xyz: np.ndarray,
     flight_midpoints: list[tuple[np.ndarray, np.ndarray, str]],
 ) -> None:
-    """Build Three.js-style aerial light rings, sunlit cloud sea, and SDF-cleared skyline towers."""
-    # 1. Three.js-style segmented glowing aerial portals around dramatic flights!
+    """Build Beat Saber / Pistol Whip geometric laser tunnel arches, sky-lasers, and cyber monolith skyline."""
+    # 1. Beat Saber / Pistol Whip Perspective Geometric Laser Tunnel Arches on EVERY flight!
     for idx, (mid_pos, fwd_vec, sec_kind) in enumerate(flight_midpoints):
-        if idx % 2 == 1 and sec_kind not in ("drop", "rave_drop"):
-            continue
         fn = np.linalg.norm(fwd_vec)
         if fn < 1e-4:
             continue
@@ -409,99 +407,85 @@ def build_sky_rings_and_environment(
             continue
         r_unit /= rn
         u_unit = np.cross(r_unit, f_unit)
-        rot_ring = np.column_stack((r_unit, u_unit, -f_unit))
 
-        ring_radius = 6.8 if sec_kind in ("drop", "rave_drop") else 5.8
-        ring_mat = "neonCoral" if sec_kind == "rave_drop" else ("neonGold" if sec_kind == "drop" else "neonCyan")
-        # 8-segment broken octagonal energy ring (leaves visual breathing room)
-        for seg in range(8):
-            if seg in (3, 7):  # Intentional broken-ring gap!
-                continue
-            ang = seg * (2.0 * pi / 8.0) + idx * 0.22
+        ring_radius = 8.4 if sec_kind in ("drop", "rave_drop") else 7.2
+        ring_mat = "neonCoral" if (idx % 2 == 0 and sec_kind in ("drop", "rave_drop")) else ("neonGold" if sec_kind == "drop" else "neonCyan")
+        alt_mat = "neonCyan" if ring_mat != "neonCyan" else "neonCoral"
+
+        # Sleek Beat Saber 4-sided rotated Diamond Laser Gate (crisp thin glowing bars + dark outer frame!)
+        for k_side in range(4):
+            ang = k_side * (pi * 0.5) + pi * 0.25
             c_dir = cos(ang) * r_unit + sin(ang) * u_unit
             t_dir = -sin(ang) * r_unit + cos(ang) * u_unit
             seg_rot = np.column_stack((t_dir, c_dir, -f_unit))
             seg_pos = mid_pos + c_dir * ring_radius
+            # Inner razor-thin neon laser edge
             mesh.oriented_box(
                 seg_pos,
                 seg_rot,
-                np.array([1.75, 0.14, 0.22]),
-                (ring_mat, "curbDark", ring_mat),
+                np.array([ring_radius * 0.78, 0.13, 0.18]),
+                (ring_mat, ring_mat, ring_mat),
+            )
+            # Outer sleek obsidian structural arch truss
+            mesh.oriented_box(
+                seg_pos + c_dir * 0.42,
+                seg_rot,
+                np.array([ring_radius * 0.84, 0.22, 0.34]),
+                ("curbDark", "underHull", "curbDark"),
             )
 
+        # Flanking Diagonal Beat Saber Crossing Sky-Lasers shooting up from both sides of the flight gate!
+        if idx % 2 == 0 or sec_kind in ("drop", "rave_drop"):
+            for side in (-1.0, 1.0):
+                tilt = radians(28.0) * side
+                beam_up = cos(tilt) * u_unit + sin(tilt) * r_unit
+                beam_right = np.cross(f_unit, beam_up)
+                beam_right /= max(1e-5, np.linalg.norm(beam_right))
+                beam_rot = np.column_stack((beam_right, beam_up, -f_unit))
+                beam_base = mid_pos + r_unit * (side * (ring_radius + 7.5)) - u_unit * 8.0
+                mesh.oriented_box(
+                    beam_base + beam_up * 26.0,
+                    beam_rot,
+                    np.array([0.16, 28.0, 0.16]),
+                    (alt_mat, alt_mat, alt_mat),
+                )
+
     # 2. Compute 3D Track Corridor SDF points for guaranteed ZERO clipping!
-    sample_pts = trajectory_xyz[::3]  # ~6,000 dense points covering every inch of car & track!
+    sample_pts = trajectory_xyz[::3]
     track_xz = sample_pts[:, [0, 2]]
     track_y = sample_pts[:, 1]
     global_min_y = float(track_y.min())
 
     rng = random.Random(2026)
 
-    # 3. Sunlit 3D Cumulus Cloud-Sea Clusters drifting below & far flanking the skyline!
-    for p_idx in range(0, len(sample_pts), 46):
+    # 3. Subtle dark-violet synthwave cloud-mist far BELOW the track (zero bright daytime blobs!)
+    for p_idx in range(0, len(sample_pts), 64):
         px, py, pz = sample_pts[p_idx]
-        for layer in range(2):
-            angle_off = rng.uniform(0.0, 2.0 * pi)
-            if layer == 0:
-                # Lush sweeping cloud-sea pillow deck safely BELOW the track & skyline!
-                dist = rng.uniform(22.0, 125.0)
-                cx = float(px + dist * cos(angle_off))
-                cz = float(pz + dist * sin(angle_off))
-                d2 = (track_xz[:, 0] - cx) ** 2 + (track_xz[:, 1] - cz) ** 2
-                nearest_idx = int(np.argmin(d2))
-                local_ty = float(track_y[nearest_idx])
-                cy = local_ty - rng.uniform(26.0, 50.0)
-                rx = rng.uniform(14.0, 26.0)
-                ry = rng.uniform(4.2, 7.2)
-                rz = rng.uniform(12.0, 24.0)
-            else:
-                # Majestic distant sunlit horizon cumulus clouds far outside the tower corridor!
-                dist = rng.uniform(86.0, 168.0)
-                cx = float(px + dist * cos(angle_off))
-                cz = float(pz + dist * sin(angle_off))
-                d2 = (track_xz[:, 0] - cx) ** 2 + (track_xz[:, 1] - cz) ** 2
-                nearest_idx = int(np.argmin(d2))
-                min_dist = float(np.sqrt(d2[nearest_idx]))
-                if min_dist < 72.0:
-                    continue
-                local_ty = float(track_y[nearest_idx])
-                cy = local_ty + rng.uniform(-14.0, 32.0)
-                rx = rng.uniform(16.0, 30.0)
-                ry = rng.uniform(5.5, 9.5)
-                rz = rng.uniform(14.0, 26.0)
+        angle_off = rng.uniform(0.0, 2.0 * pi)
+        dist = rng.uniform(28.0, 128.0)
+        cx = float(px + dist * cos(angle_off))
+        cz = float(pz + dist * sin(angle_off))
+        d2 = (track_xz[:, 0] - cx) ** 2 + (track_xz[:, 1] - cz) ** 2
+        nearest_idx = int(np.argmin(d2))
+        local_ty = float(track_y[nearest_idx])
+        cy = local_ty - rng.uniform(30.0, 54.0)
+        rx = rng.uniform(16.0, 28.0)
+        ry = rng.uniform(3.2, 5.5)
+        rz = rng.uniform(14.0, 26.0)
+        mesh.cloud_puff(cx, cy, cz, rx, ry, rz)
 
-            # Multi-lobe puffy cumulus cluster (3 overlapping smooth rounded lobes)
-            mesh.cloud_puff(cx, cy, cz, rx, ry, rz)
-            mesh.cloud_puff(
-                cx + rx * rng.uniform(0.38, 0.58),
-                cy + ry * rng.uniform(0.15, 0.35),
-                cz + rz * rng.uniform(-0.28, 0.28),
-                rx * 0.68,
-                ry * 0.82,
-                rz * 0.68,
-            )
-            mesh.cloud_puff(
-                cx - rx * rng.uniform(0.38, 0.55),
-                cy + ry * rng.uniform(0.05, 0.25),
-                cz + rz * rng.uniform(-0.32, 0.32),
-                rx * 0.62,
-                ry * 0.74,
-                rz * 0.65,
-            )
-
-    # 4. Futuristic Skyline Megatowers rising through the cloud sea (strictly SDF-cleared!)
+    # 4. Pistol Whip / Beat Saber Obsidian Monolith Megatowers with Neon Crowns & Sky-Laser Spires!
     tower_floor = global_min_y - 95.0
     placed_xz: list[tuple[float, float, float]] = []
-    for p_idx in range(18, len(sample_pts), 34):
+    for p_idx in range(18, len(sample_pts), 30):
         px, py, pz = sample_pts[p_idx]
-        # Estimate local lateral vector
         p_next = sample_pts[min(len(sample_pts) - 1, p_idx + 5)]
         dx, dz = float(p_next[0] - px), float(p_next[2] - pz)
         dn = max(1e-4, float(np.hypot(dx, dz)))
         rx, rz = -dz / dn, dx / dn
 
         for side in (-1.0, 1.0):
-            if rng.random() < 0.25:
+            if rng.random() < 0.20:
                 continue
             lat_dist = side * rng.uniform(36.0, 96.0)
             jit_fwd = rng.uniform(-16.0, 16.0)
@@ -511,35 +495,31 @@ def build_sky_rings_and_environment(
             td = rng.uniform(13.0, 24.0)
             footprint_r = 0.5 * float(np.hypot(tw, td))
 
-            # Check distance against ENTIRE track trajectory (guarantees zero intersection on all bends!)
             d2 = (track_xz[:, 0] - tx) ** 2 + (track_xz[:, 1] - tz) ** 2
             min_idx = int(np.argmin(d2))
             min_track_dist = float(np.sqrt(d2[min_idx]))
             if min_track_dist < footprint_r + 22.0:
                 continue
 
-            # Avoid overlapping previously placed towers
             if any((tx - ox) ** 2 + (tz - oz) ** 2 < (footprint_r + orad + 6.0) ** 2 for ox, oz, orad in placed_xz):
                 continue
             placed_xz.append((tx, tz, footprint_r))
 
             near_y = float(track_y[min_idx])
-            # Dramatic skyline silhouette rising past track height on safe outer corridors!
-            top_y = near_y + rng.uniform(-12.0, 42.0 if abs(lat_dist) > 52.0 else 24.0)
+            top_y = near_y + rng.uniform(-8.0, 52.0 if abs(lat_dist) > 52.0 else 30.0)
             if top_y - tower_floor < 30.0:
                 continue
 
             facade = rng.choice(("glass", "pearl", "slate"))
             mid_y = tower_floor + (top_y - tower_floor) * 0.68
-            # Main lower shaft
             mesh.block(tx, tower_floor, tz, tw, mid_y - tower_floor, td, facade, "shade", "roof")
-            # Stepped upper crown
             mesh.block(tx, mid_y, tz, tw * 0.74, top_y - mid_y, td * 0.74, facade, "shade", "roof")
-            # Glowing architectural sky-crown band & spire!
-            crown_mat = "neonCyan" if rng.random() < 0.65 else "neonGold"
-            mesh.block(tx, top_y - 0.9, tz, tw * 0.77, 0.75, td * 0.77, crown_mat, crown_mat, "roof")
-            if rng.random() < 0.55:
-                mesh.block(tx, top_y, tz, 0.75, rng.uniform(7.0, 15.0), 0.75, "pearl", "shade", crown_mat)
+            crown_mat = rng.choice(("neonCyan", "neonCoral", "neonGold"))
+            # Double Beat-Saber neon crown bands + vertical laser spire shooting into the dark sky!
+            mesh.block(tx, top_y - 1.1, tz, tw * 0.78, 0.85, td * 0.78, crown_mat, crown_mat, "roof")
+            mesh.block(tx, mid_y - 0.8, tz, tw * 1.03, 0.65, td * 1.03, crown_mat, crown_mat, "roof")
+            if rng.random() < 0.70:
+                mesh.block(tx, top_y, tz, 0.42, rng.uniform(16.0, 34.0), 0.42, crown_mat, crown_mat, crown_mat)
 
 
 def build_repeating_below_city_tile(mesh: MeshBank, base_y: float) -> None:

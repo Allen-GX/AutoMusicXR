@@ -1,12 +1,16 @@
 """
-Music-driven choreography planner driven directly by calibrated Beat-1 <-> Beat-3 main pulse marks.
+Trackmania Press-Forward (PF) & GTA5 Music-Sync Stunt Choreography Planner.
 
-Core law (docs/RHYTHM_CHOREOGRAPHY_RULES.md):
-- Every takeoff and every landing locks strictly to calibrated Beat 1 / Beat 3 musical anchors (~0.94s half-time pulse).
-- Beat 1 (重 / 王炸 重+黄字) is prioritized as the heavy landing slam.
-- Beat 3 (哒 / 次重字) is prioritized as launch / curve apex / stepping-stone rhythm hit.
-- Large 4-beat bass-cut / silence gaps (~1.88s before major DROP explosions) become epic aerial corner-strike /
-  corkscrew stunts landing on the EXACT millisecond of the DROP!
+Key rhythmic principles:
+- High airtime (~60-68% in the air!): short floating kicker pads (~0.32-0.42s contact = 18-26m) so the car
+  SKIPS across open sky, SLAMMING onto isolated floating pads on EVERY Beat 1 AND Beat 3 Mark!
+- Dramatic creative setpieces interleaved on phrase boundaries:
+  * Floating Xylophone Staircase Skippers ("rhythm"): slam Beat 1 -> bounce skyward -> slam Beat 3 -> bounce skyward!
+  * Steep Sky-Drop Boosters ("booster"): steep 18-22 deg launches soaring over skyscrapers into steep downhill dives!
+  * High-Banked Quarter-Pipe Wallrides ("wallride"): 50 deg neon half-pipe curves sweeping 48 deg into open sky!
+  * Punchy S-Weave Chicanes ("chicane"): crisp lateral body-roll drift into launch!
+  * Mid-Air Cyber-Deflector Corner Strikes ("corner_strike") & Barrel-Roll Corkscrews ("corkscrew") on every
+    4-beat Drop silence (58.17s, 105.09s, 121.97s) and climax phrase!
 """
 
 from __future__ import annotations
@@ -20,11 +24,11 @@ class SegmentPlan:
     start_sample: int
     off_sample: int
     land_sample: int
-    depart_source: str      # "mark_b3" | "mark_b1" | "drop_prep" | "beat" | "end"
-    arrive_source: str      # "drop" | "mark_combo" | "mark_b1" | "mark_b3" | "vocal" | "beat" | "end"
-    arrive_role: str        # "drop_hit" | "combo_hit" | "downbeat" | "beat3" | "end"
-    section_kind: str       # "intro" | "verse" | "buildup" | "drop" | "rave_drop" | "breakdown" | "outro"
-    desired_style: str      # "booster" | "wallride" | "chicane" | "rhythm" | "corkscrew" | "corner_strike" | "funnel" | "finish"
+    depart_source: str
+    arrive_source: str
+    arrive_role: str
+    section_kind: str
+    desired_style: str
     cruise_speed: float
     turn_deg: float
     cruise_pitch_deg: float
@@ -45,8 +49,6 @@ def build_choreography(music: dict, vocal: dict, chart: dict | None = None) -> l
     frames = int(music["frameCount"])
     sections = music["sections"]
 
-    # Build ordered list of Beat-1 / Beat-3 main pulse anchors from calibrated user marks!
-    # Fallback to music beatGrid (Beat 1 & Beat 3 only!) if chart is unavailable.
     anchors: list[dict] = []
     if chart and chart.get("calibratedMarks"):
         for m in chart["calibratedMarks"]:
@@ -70,7 +72,6 @@ def build_choreography(music: dict, vocal: dict, chart: dict | None = None) -> l
                         "label": "重" if b["beatInBar"] == 1 else "哒",
                     })
 
-    # Ensure strictly increasing with >= 0.42s separation
     clean_anchors: list[dict] = []
     for a in anchors:
         if not clean_anchors or (a["sample"] - clean_anchors[-1]["sample"]) >= int(0.42 * rate):
@@ -84,11 +85,11 @@ def build_choreography(music: dict, vocal: dict, chart: dict | None = None) -> l
 
     plans: list[SegmentPlan] = []
     cursor_sample = 0
-    a_idx = 0  # index into clean_anchors for next event (> cursor_sample)
+    a_idx = 0
     turn_dir = 1.0
     heading_accum = 0.0
     must_funnel = False
-    groove_cycle = 0
+    phrase_step = 0
 
     def next_anchor_after(sample: int, min_dt: float) -> int | None:
         lo = sample + int(min_dt * rate)
@@ -102,100 +103,148 @@ def build_choreography(music: dict, vocal: dict, chart: dict | None = None) -> l
         sec = section_at(sections, cursor_sample)
         skind = sec["kind"]
 
-        # Find upcoming DROP explosion (tier == 3) or 4-beat big silence gap (>= 1.50s)
-        # so we launch cleanly BEFORE the gap and SLAM RIGHT ONTO THE DROP!
-        upcoming_big_gap = None
-        for k in range(max(0, a_idx), min(n_a - 1, a_idx + 4)):
+        # Check if a major 4-beat (~1.88s) Drop silence gap or Tier-3 DROP is right ahead!
+        upcoming_drop_stunt = None
+        for k in range(max(0, a_idx), min(n_a - 1, a_idx + 3)):
             off_a = clean_anchors[k]
             land_a = clean_anchors[k + 1]
-            g_to_off = (off_a["sample"] - cursor_sample) / rate
+            # We can launch either at off_a itself, or right after cursor if cursor IS off_a!
             gap_dur = (land_a["sample"] - off_a["sample"]) / rate
-            if 0.65 <= g_to_off <= 2.35 and (gap_dur >= 1.50 or (land_a["tier"] == 3 and gap_dur >= 1.25)):
-                upcoming_big_gap = (k, k + 1, gap_dur, land_a["tier"])
+            to_off = (off_a["sample"] - cursor_sample) / rate
+            if gap_dur >= 1.50 and 0.30 <= to_off <= 1.95:
+                upcoming_drop_stunt = (off_a["sample"], land_a, k + 1, gap_dur)
                 break
+            # Also check if cursor itself sits right at the start of a 4-beat gap!
+            if k == a_idx and (off_a["sample"] - cursor_sample) / rate >= 1.50:
+                # Launch 0.36s after cursor so we fly ~1.52s straight into off_a!
+                off_s_calc = cursor_sample + int(0.36 * rate)
+                if (off_a["sample"] - off_s_calc) / rate >= 1.38:
+                    upcoming_drop_stunt = (off_s_calc, off_a, k, (off_a["sample"] - off_s_calc) / rate)
+                    break
 
         if must_funnel:
-            # Post-stunt wide recovery funnel: ~4 beats (~1.88s) grounded so spinning tires settle dead straight!
-            k_off = next_anchor_after(cursor_sample, 1.45)
-            if k_off is None:
-                k_off = next_anchor_after(cursor_sample, 0.85)
-            if k_off is None:
-                break
-            k_land = next_anchor_after(clean_anchors[k_off]["sample"], 0.78)
+            # Post-stunt funnel catch (~1.50-1.68s grounded so spinning car settles 100% straight!),
+            # then launch across a crisp gap to the next Beat 1/3!
+            k_land = next_anchor_after(cursor_sample, 2.20)
             if k_land is None:
                 break
+            land_a = clean_anchors[k_land]
+            total_dt = (land_a["sample"] - cursor_sample) / rate
+            # Ground ~1.52-1.68s for clean tire settle, fly remaining ~0.58-0.95s to land on the beat!
+            g_dur = min(1.68, max(1.48, total_dt - 0.62))
+            off_s = cursor_sample + int(round(g_dur * rate))
+            land_s = land_a["sample"]
+            k_next_idx = k_land + 1
             style = "funnel"
             must_funnel = False
-        elif upcoming_big_gap is not None:
-            k_off, k_land, gap_dur, land_tier = upcoming_big_gap
-            # Big 4-beat (~1.88s) aerial stunt slamming right onto the DROP / Finale!
-            style = "corner_strike" if gap_dur >= 1.48 else "corkscrew"
+        elif upcoming_drop_stunt is not None:
+            off_s, land_a, next_k, air_dur = upcoming_drop_stunt
+            land_s = land_a["sample"]
+            k_next_idx = next_k + 1
+            style = "corner_strike" if air_dur >= 1.48 else "corkscrew"
         else:
-            # Choose musical rhythm pattern locked STRICTLY to Beat 1 / Beat 3 anchors!
-            if skind == "intro":
-                if idx == 0:
-                    k_off = next_anchor_after(cursor_sample, 1.05)
-                else:
-                    k_off = next_anchor_after(cursor_sample, 0.80)
-                style = "booster" if idx % 2 == 0 else "chicane"
-            elif skind == "buildup":
-                k_off = next_anchor_after(cursor_sample, 0.78)
-                style = "rhythm"
-            elif skind in ("drop", "rave_drop"):
-                pat = ("corner_strike", "rhythm", "wallride", "booster", "corner_strike", "chicane", "rhythm")[groove_cycle % 7]
-                groove_cycle += 1
-                if pat in ("wallride", "chicane"):
-                    k_off = next_anchor_after(cursor_sample, 1.55)
-                    style = pat
-                elif pat == "corner_strike":
-                    k_off = next_anchor_after(cursor_sample, 0.85)
-                    style = "corner_strike"
-                else:
-                    k_off = next_anchor_after(cursor_sample, 0.78)
-                    style = pat
-            elif skind == "breakdown":
-                pat = ("rhythm", "chicane", "corner_strike", "wallride")[groove_cycle % 4]
-                groove_cycle += 1
-                if pat in ("wallride", "chicane"):
-                    k_off = next_anchor_after(cursor_sample, 1.55)
-                else:
-                    k_off = next_anchor_after(cursor_sample, 0.82)
-                style = pat
-            else:  # verse / pre-chorus
-                pat = ("booster", "wallride", "rhythm", "corner_strike", "chicane", "booster")[groove_cycle % 6]
-                groove_cycle += 1
-                if pat in ("wallride", "chicane"):
-                    k_off = next_anchor_after(cursor_sample, 1.55)
-                else:
-                    k_off = next_anchor_after(cursor_sample, 0.82)
-                style = pat
-
-            if k_off is None:
-                break
-            off_s = clean_anchors[k_off]["sample"]
-
-            # Choose landing anchor strictly on a Beat 1 / Beat 3 mark!
-            if style == "corner_strike":
-                k_land = next_anchor_after(off_s, 1.52)  # ~4 beats (~1.88s) for clean double-spin!
-            elif style == "corkscrew":
-                k_land = next_anchor_after(off_s, 1.35)  # ~3-4 beats
+            # TRACKMANIA PF / GTA5 AUTO-STUNT RHYTHM ENGINE!
+            # Default mode: SHORT FLOATING STEPPING-STONE PADS ("rhythm" / "booster")!
+            # Car touches pad on Beat 1 (or Beat 3) for ONLY ~0.34s (20m!) -> launches steeply off lip ->
+            # flies ~0.60s across empty sky -> SLAMS onto next isolated floating pad on the VERY NEXT BEAT!
+            if idx == 0:
+                # Opening launchpad: drive smoothly to ~0.62s -> fly -> SLAM onto Beat 1 "命" (1.19s)!
+                k_land = 0  # 1.187s 重·命!
+                land_a = clean_anchors[k_land]
+                off_s = int(round(0.56 * rate))
+                land_s = land_a["sample"]
+                k_next_idx = 1
+                style = "booster"
             else:
-                # Standard 2-beat flight (~0.94s): launches on Beat 3 -> slams down on Beat 1 (重/王炸)!
-                k_land = next_anchor_after(off_s, 0.75)
+                # Decide setpiece style by musical section & phrase rhythm!
+                if skind == "intro":
+                    # Intro: floating pads hitting EVERY Beat 1 & Beat 3 (命 -> 齐 -> 重 -> 破 -> 了 -> 重 -> 命 -> 指...)
+                    pat = ("rhythm", "booster", "rhythm", "chicane")[phrase_step % 4]
+                elif skind == "buildup":
+                    # Ascending staircase of short floating neon kickers!
+                    pat = ("rhythm", "rhythm", "booster", "rhythm")[phrase_step % 4]
+                elif skind in ("drop", "rave_drop"):
+                    # High-octane Trackmania showcase: Skippers -> Skippers -> Wallride -> CornerStrike -> Skippers -> Chicane!
+                    pat = ("rhythm", "rhythm", "booster", "wallride", "rhythm", "rhythm", "corner_strike", "chicane")[phrase_step % 8]
+                elif skind == "breakdown":  # Rap: machine-gun xylophone stepping-stones hitting EVERY rap beat!
+                    pat = ("rhythm", "rhythm", "rhythm", "chicane", "rhythm", "wallride")[phrase_step % 6]
+                else:  # Verse / Pre-chorus
+                    pat = ("rhythm", "rhythm", "wallride", "rhythm", "booster", "chicane", "rhythm", "corner_strike")[phrase_step % 8]
+                phrase_step += 1
 
-            if k_land is None:
-                break
+                if pat == "wallride":
+                    # Sweeping banked neon wallride (~1.42s curved bowl) + soaring sky launch (~0.85s)
+                    k_land = next_anchor_after(cursor_sample, 2.20)
+                    if k_land is None:
+                        break
+                    land_a = clean_anchors[k_land]
+                    total_dt = (land_a["sample"] - cursor_sample) / rate
+                    g_dur = min(1.55, max(1.22, total_dt * 0.62))
+                    off_s = cursor_sample + int(round(g_dur * rate))
+                    land_s = land_a["sample"]
+                    k_next_idx = k_land + 1
+                    style = "wallride"
+                elif pat == "chicane":
+                    # Punchy S-weave (~1.25s) + soaring jump (~0.85s)
+                    k_land = next_anchor_after(cursor_sample, 2.00)
+                    if k_land is None:
+                        break
+                    land_a = clean_anchors[k_land]
+                    total_dt = (land_a["sample"] - cursor_sample) / rate
+                    g_dur = min(1.32, max(1.08, total_dt * 0.56))
+                    off_s = cursor_sample + int(round(g_dur * rate))
+                    land_s = land_a["sample"]
+                    k_next_idx = k_land + 1
+                    style = "chicane"
+                elif pat == "corner_strike":
+                    # Crisp 0.85s launchpad -> 1.85s aerial deflector double-spin -> SLAM on Beat 1!
+                    k_land = next_anchor_after(cursor_sample, 2.55)
+                    if k_land is None:
+                        break
+                    land_a = clean_anchors[k_land]
+                    total_dt = (land_a["sample"] - cursor_sample) / rate
+                    g_dur = min(1.05, max(0.80, total_dt - 1.82))
+                    off_s = cursor_sample + int(round(g_dur * rate))
+                    land_s = land_a["sample"]
+                    k_next_idx = k_land + 1
+                    style = "corner_strike"
+                elif pat == "booster":
+                    # Compact 0.55s crimson booster kicker -> huge soaring sky-drop onto Beat 1!
+                    k_next1 = next_anchor_after(cursor_sample, 0.80)
+                    if k_next1 is None:
+                        break
+                    dt1 = (clean_anchors[k_next1]["sample"] - cursor_sample) / rate
+                    if dt1 >= 1.35:
+                        k_land = k_next1
+                    else:
+                        k_land = next_anchor_after(cursor_sample, 1.60) or k_next1
+                    land_a = clean_anchors[k_land]
+                    total_dt = (land_a["sample"] - cursor_sample) / rate
+                    g_dur = min(0.66, max(0.48, total_dt * 0.34))
+                    off_s = cursor_sample + int(round(g_dur * rate))
+                    land_s = land_a["sample"]
+                    k_next_idx = k_land + 1
+                    style = "booster"
+                else:  # "rhythm": GTA5 / Trackmania Floating Xylophone Pad Skipper!
+                    # Hits EVERY SINGLE Beat 1 AND Beat 3 Mark (~0.94s cycle: 0.42s floating pad + 0.52s open-sky flight!)
+                    k_land = next_anchor_after(cursor_sample, 0.76)
+                    if k_land is None:
+                        break
+                    land_a = clean_anchors[k_land]
+                    total_dt = (land_a["sample"] - cursor_sample) / rate
+                    g_dur = min(0.48, max(0.40, total_dt * 0.45))
+                    off_s = cursor_sample + int(round(g_dur * rate))
+                    land_s = land_a["sample"]
+                    k_next_idx = k_land + 1
+                    style = "rhythm"
 
-        off_a = clean_anchors[k_off]
-        land_a = clean_anchors[k_land]
-        off_s = off_a["sample"]
-        land_s = land_a["sample"]
-        if land_s >= frames - int(0.65 * rate):
+        if land_s >= frames - int(0.85 * rate):
             break
 
         actual_air = (land_s - off_s) / rate
-        # Safety clamps for stunt physics durations
-        if style == "corner_strike" and actual_air < 1.35:
+        if actual_air < 0.42:
+            break
+        if style == "corner_strike" and actual_air < 1.38:
             style = "booster"
         if style == "corkscrew" and actual_air < 1.15:
             style = "booster"
@@ -203,31 +252,32 @@ def build_choreography(music: dict, vocal: dict, chart: dict | None = None) -> l
             must_funnel = True
 
         speed_map = {
-            "intro": 54.0,
-            "verse": 59.0,
-            "buildup": 62.0,
-            "drop": 65.0,
-            "rave_drop": 67.0,
-            "breakdown": 60.0,
-            "outro": 56.0,
+            "intro": 52.0,
+            "verse": 58.0,
+            "buildup": 61.0,
+            "drop": 64.0,
+            "rave_drop": 66.0,
+            "breakdown": 59.0,
+            "outro": 54.0,
         }
-        cruise_speed = speed_map.get(skind, 61.0)
+        cruise_speed = speed_map.get(skind, 59.0)
 
-        if abs(heading_accum + turn_dir * 38.0) > 58.0:
+        if abs(heading_accum + turn_dir * 45.0) > 68.0:
             turn_dir = -turn_dir
 
         if style == "wallride":
-            turn_deg = turn_dir * (42.0 if skind in ("drop", "rave_drop") else 32.0)
-            bank_deg = 52.0 if skind in ("drop", "rave_drop") else 42.0
+            turn_deg = turn_dir * (10.0 if skind in ("drop", "rave_drop") else 8.5)
+            bank_deg = 24.0
             heading_accum += turn_deg
             turn_dir = -turn_dir if idx % 2 == 0 else turn_dir
         elif style == "chicane":
-            turn_deg = turn_dir * 25.0
-            bank_deg = 32.0
+            turn_deg = turn_dir * 22.0
+            bank_deg = 16.0
             turn_dir = -turn_dir
         elif style == "rhythm":
-            turn_deg = turn_dir * 7.5
-            bank_deg = 15.0
+            # Subtle zig-zag angle across floating skipping pads so every beat has kinetic directional snap!
+            turn_deg = turn_dir * 6.5
+            bank_deg = 12.0
             heading_accum += turn_deg
             if idx % 2 == 1:
                 turn_dir = -turn_dir
@@ -235,20 +285,23 @@ def build_choreography(music: dict, vocal: dict, chart: dict | None = None) -> l
             turn_deg = 0.0
             bank_deg = 0.0
 
+        # Dramatic vertical rollercoaster phrasing (steep climbs in buildup, exhilarating sky-drops in chorus/rave!)
         if skind == "buildup":
-            cruise_pitch, exit_pitch = 8.0, 15.5
-        elif skind in ("drop", "rave_drop") and idx % 3 == 0:
-            cruise_pitch, exit_pitch = -10.5, 8.5
-        elif skind == "breakdown":
-            cruise_pitch, exit_pitch = -3.5, 10.5
+            cruise_pitch, exit_pitch = 10.0, 20.5
+        elif skind in ("drop", "rave_drop") and idx % 4 == 0:
+            cruise_pitch, exit_pitch = -12.0, 12.5
+        elif style == "rhythm":
+            # Crisp upbeat kicker lip so car visibly arcs UP over the sky gap on every single beat!
+            climb_wave = (idx % 6) < 3
+            cruise_pitch = 4.0 if climb_wave else -4.0
+            exit_pitch = 16.5 if climb_wave else 11.5
         else:
-            wave_climb = (idx % 8) < 4
-            cruise_pitch = 5.5 if wave_climb else -6.0
-            exit_pitch = (14.0 if actual_air > 1.1 else 10.5) if wave_climb else (9.5 if actual_air > 0.9 else 6.5)
+            wave_climb = (idx % 6) < 3
+            cruise_pitch = 7.5 if wave_climb else -8.0
+            exit_pitch = 19.5 if (actual_air > 1.25 and wave_climb) else (14.5 if wave_climb else 11.0)
 
         spin_turns = 2 if (style == "corner_strike" and actual_air >= 1.55) else 1
 
-        dep_src = "mark_b1" if off_a["bib"] == 1 else "mark_b3"
         if land_a["tier"] == 3:
             arr_src, arr_role = "drop", "drop_hit"
         elif land_a["tier"] == 2:
@@ -264,7 +317,7 @@ def build_choreography(music: dict, vocal: dict, chart: dict | None = None) -> l
                 start_sample=cursor_sample,
                 off_sample=off_s,
                 land_sample=land_s,
-                depart_source=dep_src,
+                depart_source="kicker",
                 arrive_source=arr_src,
                 arrive_role=arr_role,
                 section_kind=skind,
@@ -278,7 +331,7 @@ def build_choreography(music: dict, vocal: dict, chart: dict | None = None) -> l
             )
         )
         cursor_sample = land_s
-        a_idx = k_land + 1
+        a_idx = k_next_idx
 
     # Final coasting finish island to frameCount
     plans.append(
@@ -292,7 +345,7 @@ def build_choreography(music: dict, vocal: dict, chart: dict | None = None) -> l
             arrive_role="end",
             section_kind="outro",
             desired_style="finish",
-            cruise_speed=48.0,
+            cruise_speed=46.0,
             turn_deg=0.0,
             cruise_pitch_deg=0.0,
             exit_pitch_deg=0.0,

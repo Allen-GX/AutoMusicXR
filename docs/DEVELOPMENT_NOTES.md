@@ -2,6 +2,19 @@
 
 接手时先看最近一条记录。每次提交在顶部追加日期、改变的选择、证据、仍未验证的部分和下次最小实验。能影响用户体验或使用方式的结论，同步回 [PRD](PRD.md) 和 [README](../README.md)；数据边界有变化，同时修订[技术方案](ARCHITECTURE.md)。
 
+## 2026-11-30 · v2.0.0 Beat Saber 赛博激光舞台、去吸附物理、Trackmania/GTA5 踩拍飞跃与模拟器实拍调优 HUD
+
+- **四项深度重构**（直击 v1.1.0 体验反馈）：
+  1. **视觉特效全面重写（Beat Saber / Pistol Whip 风格）**：彻底移除窗周 16 根粗糙 3D 频谱棒（`vizBars`）、2D 侧边柱状图与低模紫云盘；`art.py` / `scenery.py` / `RaceScene.kt` 重写为暗夜合成波天球、深黑曜石霓虹窗格摩天楼、**全飞行段 45° 旋转发光青色菱形激光隧道**、**10 束 Beat Saber 舞台交叉横扫激光**与 Mark 菱形冲击波。
+  2. **三轨 HUD 层级与比例实机调优**：`HomeVolume.kt` 将 `RhythmHudCard` 置为前景独立卡片（`fillMaxWidth(0.50f)`、`height(340.dp)`、`zOffset(420.dp)`、`padding(bottom = 44.dp)`），彻底解决正面被 3D Portal 遮挡的问题；首轮模拟器截屏发现高分屏 Canvas 因像素上限导致圆点/中文字号与「退出」按钮过小，第二轮彻底改为全画布比例缩放并把时间窗缩窄至 `2.6s`、放大「退出」按钮至 `200×76dp`，复拍截屏确认「鼓点 / 歌词 / Mark」三轨大号清晰、垂直虚线对齐（如「重 + 破 + ★」「重 + 命 + ★」一眼可读）。
+  3. **去“路面吸附感”物理与相机重构**：`tools/trackgen/physics.py` 抬高底盘碰撞体 `0.08m` 防触底、悬架行程扩至 `34cm`（实测动态行程 `32.8cm`）、弹簧阻尼调柔（`54000 / 3900`）、人工下压力削减 78%（`≤ 2,400 N`）、放松非特技角速度锁死；`RaceScene.kt` 引入**重力弹簧阻尼垂直追车相机（`camWorldY` / `airZoom`）**，不再 1:1 焊死在车身高度上，离坡上冲、空中悬停与落地压簧肉眼可见。
+  4. **Trackmania PF / GTA5 自动图风格踩拍赛道**：`planner.py` / `pieces.py` / `preview.py` 重构为高频短浮空踩拍跳板（`rhythm`，接触 `0.40–0.48s` → 凌空 `0.50–0.54s` 逐拍砸中 Beat 1 / Beat 3）穿插真实牛顿离心力匹配侧墙弯（`wallride` × 7，24° 倾角）、S 弯（`chicane` × 3）、大落差加速跳台（`booster` × 18，`y = [-0.0, 71.9]m`）及空中偏心擦板双周平转特技（`corner_strike` × 4）；全曲腾空占比拉升至 **58.6%**。
+- **离线物理 + 模拟器实拍双源验收证据**。
+  - `python tools/trackgen/verify.py` 全门禁通过：`76 MuJoCo islands | 75 flights | 4 stunts | airtime = 58.6% | susp_span = 32.8 cm | y = [-0.0, 71.9] m | Landing P95 = 13.2 ms | Gravity median = 9.80 m/s² | 0 grounded inversions / 0 reverse / 0 unintended air flips | Wallride counterfactual 9.4° vs 0.09° | CornerStrike counterfactual 1.83 turns vs 0.0000 turns`。
+  - `PICO_Emulator_6_2_1`（`emulator-5554`，SpaceOS 6.2.1）实机装包验证（`versionCode = 8`, `versionName = "2.0.0-beatsaber-stunt"`）：通过 `pico-cli accessibility project-audit`（0 error / 0 warning）；首轮完整播完 `Landing 1 → Landing 75 → Playback ended`，二轮打磨版采集 3 张 1920×1080 空间截图（`build/evidence/v20-final-1/2/3.png`）目视确认前景 50% 宽三轨 HUD 零遮挡且大号清晰、赛车凌空穿越发光菱形激光隧道、空中击打红黑擦板特技与 10 束舞台激光无异常，点击「退出」正常返回首页且 `AndroidRuntime:E` 崩溃日志为空。
+  - 交付 APK：`build/delivery/AutoMusicXR-v2.0.0-beatsaber-stunt-debug.apk` 与 `C:\VibeCodingXR\卡点音乐飞车-v2.0.0-音游特技版.apk`（SHA-256: `5D35AE713BEB4493CD467F086CDEA48A926EA936FA855942C8E4924E385228FC`）。
+- **仍未验证（待实体 PICO OS 6 头显）**。真机 72 Hz 帧耗时与热稳、扬声器外录实测声画偏移，以及佩戴视野下 `50% × 340dp` HUD 卡片是否需要微调上下距。
+
 ## 2026-11-30 · v1.1.0 三段变速精准卡点、手动 Mark 规律沉淀与端上三轨节奏 HUD / 环绕光效
 
 - **根因诊断（为什么 v1.0 感觉“完全没卡上”）**。通过 1ms 短窗瞬态分析 + UVR 纯人声 + `faster-whisper` 逐字对齐 + 无损 FLAC 多轨试听与产品负责人全曲 **154 次 `pointerdown` 手动 Mark** 验证，锁定三大根因：

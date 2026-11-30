@@ -83,7 +83,7 @@ def build_mj_model(boxes: list[ColliderBox]) -> tuple[mj.MjModel, dict[int, Coll
         pos_s = f"{b.center[0]:.6f} {b.center[1]:.6f} {b.center[2]:.6f}"
         quat_s = f"{q[0]:.7f} {q[1]:.7f} {q[2]:.7f} {q[3]:.7f}"
         sz_s = f"{b.half_size[0]:.5f} {b.half_size[1]:.5f} {b.half_size[2]:.5f}"
-        solref = ".009 .92" if b.kind != "clip" else ".008 .78"
+        solref = ".012 .90" if b.kind != "clip" else ".009 .80"
         geom_xml.append(
             f'<geom name="g{idx}_{b.kind}" type="box" pos="{pos_s}" quat="{quat_s}" '
             f'size="{sz_s}" priority="1" friction="{b.friction:.3f} .004 .001" solref="{solref}"/>'
@@ -91,15 +91,16 @@ def build_mj_model(boxes: list[ColliderBox]) -> tuple[mj.MjModel, dict[int, Coll
 
     wheels_xml = []
     for i, (wx, wy, wz) in enumerate(WHEEL_OFFSETS):
-        # Front tires (i<2) slightly less grippy than rear tires (i>=2) -> natural passive understeer stability!
-        w_fric = 0.62 if i < 2 else 0.88
+        # Free-feeling Trackmania / GTA5 stunt suspension:
+        # 34 cm travel (-0.14 air droop .. +0.20 squash) with lively rally springs & zero chassis bottom-out!
+        w_fric = 0.66 if i < 2 else 0.90
         wheels_xml.append(
             f'<body name="wheel_b{i}" pos="{wx:.4f} {wy:.4f} {wz:.4f}">'
             f'<joint name="spring{i}" type="slide" axis="0 1 0" limited="true" '
-            f'range="-0.10 0.16" stiffness="84000" damping="5800"/>'
-            f'<joint name="axle{i}" type="hinge" axis="1 0 0" damping="0.06"/>'
+            f'range="-0.14 0.20" stiffness="54000" damping="3900"/>'
+            f'<joint name="axle{i}" type="hinge" axis="1 0 0" damping="0.05"/>'
             f'<geom name="wheel{i}" type="capsule" fromto="-0.085 0 0 0.085 0 0" '
-            f'size="{WHEEL_RADIUS:.4f}" mass="18" friction="{w_fric:.2f} .002 .001"/>'
+            f'size="{WHEEL_RADIUS:.4f}" mass="19" friction="{w_fric:.2f} .002 .001"/>'
             f"</body>"
         )
 
@@ -107,18 +108,18 @@ def build_mj_model(boxes: list[ColliderBox]) -> tuple[mj.MjModel, dict[int, Coll
     <compiler angle="radian"/>
     <option timestep="{DT:.10f}" gravity="0 -{GRAVITY} 0" integrator="implicitfast" cone="pyramidal"/>
     <default>
-      <geom condim="3" friction="0.58 .003 .001" solref=".010 .92" solimp=".90 .97 .003"/>
+      <geom condim="3" friction="0.58 .003 .001" solref=".012 .90" solimp=".90 .97 .003"/>
     </default>
     <worldbody>
       {''.join(geom_xml)}
       <body name="car">
         <freejoint name="root"/>
         <inertial pos="0 0.04 0.00" mass="1060" diaginertia="1420 1620 560"/>
-        <geom name="chassis_core" type="box" pos="0 0.16 0" size="0.88 0.18 1.50" friction="0.12 .003 .001"/>
-        <geom name="bumper_front" type="capsule" fromto="-0.82 0.06 -1.68 0.82 0.06 -1.68" size="0.14" friction="0.06 .003 .001"/>
-        <geom name="bumper_rear" type="capsule" fromto="-0.82 0.06 1.68 0.82 0.06 1.68" size="0.14" friction="0.06 .003 .001"/>
-        <geom name="flank_l" type="capsule" fromto="-0.94 0.06 -1.35 -0.94 0.06 1.35" size="0.13" friction="0.04 .002 .001"/>
-        <geom name="flank_r" type="capsule" fromto="0.94 0.06 -1.35 0.94 0.06 1.35" size="0.13" friction="0.04 .002 .001"/>
+        <geom name="chassis_core" type="box" pos="0 0.24 0" size="0.88 0.16 1.50" friction="0.12 .003 .001"/>
+        <geom name="bumper_front" type="capsule" fromto="-0.82 0.12 -1.68 0.82 0.12 -1.68" size="0.14" friction="0.06 .003 .001"/>
+        <geom name="bumper_rear" type="capsule" fromto="-0.82 0.12 1.68 0.82 0.12 1.68" size="0.14" friction="0.06 .003 .001"/>
+        <geom name="flank_l" type="capsule" fromto="-0.94 0.12 -1.35 -0.94 0.12 1.35" size="0.13" friction="0.04 .002 .001"/>
+        <geom name="flank_r" type="capsule" fromto="0.94 0.12 -1.35 0.94 0.12 1.35" size="0.13" friction="0.04 .002 .001"/>
         {''.join(wheels_xml)}
       </body>
     </worldbody>
@@ -261,23 +262,24 @@ def run_sim(
                 drive_dir = drive_dir / dn
             fwd_speed = float(vel @ drive_dir)
             speed_err = cruise_speed - fwd_speed
-            axle_scale = 1.0 if (front_grounded and rear_grounded) else 0.35
-            drive_force = float(np.clip(speed_err * 3400.0, -14000.0, 28000.0)) * axle_scale
+            axle_scale = 1.0 if (front_grounded and rear_grounded) else 0.60
+            drive_force = float(np.clip(speed_err * 4200.0, -14000.0, 38000.0)) * axle_scale
             f_world += drive_dir * drive_force
 
             if front_grounded and rear_grounded:
+                # Light aero balance (<= 2400 N vs 10400 N car weight -> 78% lighter than v1.0 magnet, free bouncy feel!)
                 clamped_fwd = min(90.0, max(0.0, v_horiz_norm))
-                downforce = min(11000.0, 2.1 * clamped_fwd * clamped_fwd) * (n_wheels_g / 4.0)
+                downforce = min(2400.0, 0.55 * clamped_fwd * clamped_fwd) * (n_wheels_g / 4.0)
                 f_world += -rot[:, 1] * downforce
 
-            if boost_hits > 0 and speed < cruise_speed + 7.0 and front_grounded and rear_grounded:
+            if boost_hits > 0 and speed < cruise_speed + 9.0:
                 bnorm = np.linalg.norm(boost_dir)
                 if bnorm > 1e-6:
-                    f_world += (boost_dir / bnorm) * 14500.0
+                    f_world += (boost_dir / bnorm) * (22000.0 if (front_grounded and rear_grounded) else 12000.0)
 
-        d.xfrc_applied[car_id, :3] = np.clip(f_world, -40000.0, 40000.0)
+        d.xfrc_applied[car_id, :3] = np.clip(f_world, -48000.0, 48000.0)
         if any_grounded:
-            # Critically damped caster alignment (full [-pi, pi] atan2 so 180 deg never traps!) + roll/pitch shock damping
+            # Lively, natural chassis damping: preserves real squash-and-rebound while preventing high-speed bounce flips!
             car_up = rot[:, 1]
             car_fwd = -rot[:, 2]
             car_right = rot[:, 0]
@@ -291,16 +293,18 @@ def run_sim(
                 sin_slip = float(np.cross(car_fwd, vp_unit) @ car_up)
                 cos_slip = float(car_fwd @ vp_unit)
                 slip_angle = atan2(sin_slip, cos_slip)
-                k_yaw = 18000.0 if air_stabilize >= 170.0 else 11500.0
-                yaw_align = float(np.clip(slip_angle * k_yaw, -32000.0, 32000.0))
+                k_yaw = 17500.0 if air_stabilize >= 170.0 else 5800.0
+                yaw_align = float(np.clip(slip_angle * k_yaw, -30000.0, 30000.0))
 
-            scale = (air_stabilize / 140.0) * (1.0 if (front_grounded and rear_grounded) else 0.75)
-            d_yaw = 13500.0 if air_stabilize >= 170.0 else 8200.0
-            tau_pitch = -6200.0 * scale * float(omega_body[0])
+            is_funnel = air_stabilize >= 170.0
+            scale = (air_stabilize / 140.0) * (1.0 if (front_grounded and rear_grounded) else 0.65)
+            d_yaw = 12500.0 if is_funnel else 4600.0
+            d_pr = 3200.0 if is_funnel else 2200.0
+            tau_pitch = -d_pr * scale * float(omega_body[0])
             tau_yaw = yaw_align - d_yaw * scale * float(omega_body[1])
-            tau_roll = -6400.0 * scale * float(omega_body[2])
+            tau_roll = -d_pr * scale * float(omega_body[2])
             tau_world = car_right * tau_pitch + car_up * tau_yaw + (-car_fwd) * tau_roll
-            tau_cap = 48000.0 if air_stabilize >= 170.0 else 22000.0
+            tau_cap = 44000.0 if is_funnel else 16000.0
             d.xfrc_applied[car_id, 3:6] = np.clip(tau_world, -tau_cap, tau_cap)
 
         mj.mj_step(m, d)

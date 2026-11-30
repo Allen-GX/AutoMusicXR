@@ -1,6 +1,6 @@
-# AutoMusicXR 技术架构与数据协议（v1.0 重构版）
+# AutoMusicXR 技术架构与数据协议（v2.0.0 赛博音游特技版）
 
-版本 v1.0-mujoco-pbr · 2026-11-24
+版本 v2.0.0-beatsaber-stunt · 2026-11-30
 
 ## 1. 模块边界与端到端流水线
 
@@ -56,4 +56,4 @@ flowchart LR
   - `rhythmChars`: `[[sample, "字", accent01], ...]`（58 句 / 391 汉字精对齐起音）
   - `rhythmLines`: `[[startSample, endSample, "整句", firstCharIdx, charCount], ...]`
   - `userMarks`: `[[feelSample, tier, label, anchorSample, beatInBar], ...]`（155 个消除随机抖动并保留 `-32 ms` 自然提前手感的主卡点）
-  - `songEnv` (`envFps = 25`): 归一化响度包络，驱动端上 `RhythmHud.kt` 两侧对称频谱柱与 `RaceScene.kt` 窗周 16 根 3D 环绕频谱光柱及车底 Mark 脉冲环。
+  - `songEnv` (`envFps = 25`): 归一化响度包络，驱动端上 `RaceScene.kt` 10 束 Beat Saber 动态横扫舞台激光、赛博霓虹路面/菱形隧道呼吸脉冲与车底 Mark 菱形冲击波，以及 `RhythmHud.kt` 50% 宽 × 340dp 前景三轨节奏卡片（`zOffset(420.dp)` 位于 3D Portal 正前方零遮挡，全高分屏比例自适应字号与判定线爆闪波纹）。

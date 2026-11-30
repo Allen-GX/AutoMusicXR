@@ -80,42 +80,43 @@ def make_booster_texture(path: Path) -> None:
 
 
 def make_asphalt_texture(path: Path) -> None:
-    """Crisp racing asphalt with subtle rubber groove, white shoulders, and center dashes."""
+    """Glossy Beat Saber / Pistol Whip dark cyber-carbon track deck with glowing neon lane lines."""
     w, h = 512, 512
     u, v = np.meshgrid(np.linspace(-1.0, 1.0, w), np.arange(h))
     rng = np.random.default_rng(106)
-    grain = rng.normal(0.0, 3.2, u.shape)
-    rubber = 16.0 * np.exp(-(((np.abs(u) - 0.36) / 0.13) ** 2))
-    joint = -14.0 * (v < 4) + 6.0 * ((v >= 4) & (v < 7))
-    base = np.array([58.0, 68.0, 82.0])[None, None, :] + (grain - rubber + joint)[:, :, None]
+    grain = rng.normal(0.0, 2.2, u.shape)
+    rubber = 8.0 * np.exp(-(((np.abs(u) - 0.36) / 0.14) ** 2))
+    joint = -8.0 * (v < 4) + 12.0 * ((v >= 4) & (v < 7))
+    base = np.array([18.0, 22.0, 38.0])[None, None, :] + (grain - rubber + joint)[:, :, None]
     arr = np.clip(base, 0, 255).astype(np.uint8)
     img = Image.fromarray(arr)
     draw = ImageDraw.Draw(img)
-    draw.rectangle((14, 0, 24, h), fill=(225, 234, 245))
-    draw.rectangle((w - 24, 0, w - 14, h), fill=(225, 234, 245))
-    for y in range(32, h, 128):
-        draw.rectangle((w // 2 - 5, y, w // 2 + 5, y + 58), fill=(236, 242, 248))
-    img.save(path, quality=93)
+    # Bright cyan side edge rails + hot magenta center speed dashes
+    draw.rectangle((10, 0, 22, h), fill=(48, 235, 255))
+    draw.rectangle((w - 22, 0, w - 10, h), fill=(48, 235, 255))
+    for y in range(28, h, 128):
+        draw.rectangle((w // 2 - 5, y, w // 2 + 5, y + 62), fill=(248, 86, 178))
+    img.save(path, quality=94)
 
 
 def make_catch_texture(path: Path, accent_rgb: tuple[int, int, int], bg_rgb: tuple[int, int, int]) -> None:
-    """Target landing pad texture with glowing chevron stripes."""
+    """High-contrast glowing cyber landing pad with crisp Beat Saber chevrons."""
     w, h = 512, 512
     img = Image.new("RGB", (w, h), bg_rgb)
     draw = ImageDraw.Draw(img)
-    for y in range(48, h, 96):
+    for y in range(44, h, 88):
         pts = [
-            (48, y + 42),
+            (40, y + 40),
             (w // 2, y - 16),
-            (w - 48, y + 42),
-            (w - 48, y + 16),
+            (w - 40, y + 40),
+            (w - 40, y + 14),
             (w // 2, y - 42),
-            (48, y + 16),
+            (40, y + 14),
         ]
         draw.polygon(pts, fill=accent_rgb)
-    draw.rectangle((12, 0, 26, h), fill=accent_rgb)
-    draw.rectangle((w - 26, 0, w - 12, h), fill=accent_rgb)
-    img.save(path, quality=93)
+    draw.rectangle((10, 0, 26, h), fill=accent_rgb)
+    draw.rectangle((w - 26, 0, w - 10, h), fill=accent_rgb)
+    img.save(path, quality=94)
 
 
 def make_deflector_texture(path: Path) -> None:
@@ -142,63 +143,52 @@ def make_deflector_texture(path: Path) -> None:
 
 
 def make_sky_sphere_and_texture(folder: Path) -> None:
-    """Full closed equirectangular sky sphere with vivid Trackmania azure sky & sunlit cumulus bands."""
+    """Beat Saber / Pistol Whip cyber-synthwave midnight sky dome with neon horizon glow and crisp stars."""
     width, height = 2048, 1024
     yy, xx = np.mgrid[:height, :width]
-    # v in [0, 1] from zenith (0) -> horizon (0.54) -> nadir (1.0)
-    lat = (0.54 - yy / height) * pi  # positive above horizon, negative below
+    lat = (0.54 - yy / height) * pi
     above = np.clip(lat / (0.54 * pi), 0.0, 1.0)
     below = np.clip(-lat / (0.46 * pi), 0.0, 1.0)
 
-    zenith_col = np.array([18.0, 96.0, 224.0])
-    mid_sky_col = np.array([62.0, 162.0, 248.0])
-    horizon_col = np.array([196.0, 232.0, 255.0])
-    nadir_mist = np.array([142.0, 194.0, 236.0])
+    zenith_col = np.array([5.0, 8.0, 24.0])
+    mid_sky_col = np.array([18.0, 24.0, 68.0])
+    horizon_col = np.array([86.0, 32.0, 128.0])
+    nadir_col = np.array([7.0, 10.0, 28.0])
 
-    # Crisp rapid transition from horizon mist into vivid azure blue!
-    t_low = np.clip(above / 0.24, 0.0, 1.0)[:, :, None]
-    t_high = np.clip((above - 0.24) / 0.76, 0.0, 1.0)[:, :, None]
+    t_low = np.clip(above / 0.22, 0.0, 1.0)[:, :, None]
+    t_high = np.clip((above - 0.22) / 0.78, 0.0, 1.0)[:, :, None]
     upper_sky = np.where(
-        (above < 0.24)[:, :, None],
-        horizon_col[None, None, :] * (1.0 - t_low**0.72) + mid_sky_col[None, None, :] * (t_low**0.72),
-        mid_sky_col[None, None, :] * (1.0 - t_high**0.82) + zenith_col[None, None, :] * (t_high**0.82),
+        (above < 0.22)[:, :, None],
+        horizon_col[None, None, :] * (1.0 - t_low**0.65) + mid_sky_col[None, None, :] * (t_low**0.65),
+        mid_sky_col[None, None, :] * (1.0 - t_high**0.78) + zenith_col[None, None, :] * (t_high**0.78),
     )
     lower_sky = (
-        horizon_col[None, None, :] * ((1.0 - below[:, :, None]) ** 0.75)
-        + nadir_mist[None, None, :] * (1.0 - (1.0 - below[:, :, None]) ** 0.75)
+        horizon_col[None, None, :] * ((1.0 - below[:, :, None]) ** 1.35)
+        + nadir_col[None, None, :] * (1.0 - (1.0 - below[:, :, None]) ** 1.35)
     )
     sky = np.where((lat >= 0)[:, :, None], upper_sky, lower_sky)
 
-    # Multi-octave seamless tileable sunlit cumulus & cirrus clouds
+    # Subtle electric cyan-magenta horizon atmospheric band
+    h_band = np.exp(-(((yy / height - 0.54) / 0.045) ** 2))[:, :, None]
+    az = (xx / width) * 2.0 * pi
+    cyan_mix = (0.5 + 0.5 * np.sin(az * 2.0))[:, :, None]
+    sky += h_band * (cyan_mix * np.array([22.0, 118.0, 165.0]) + (1.0 - cyan_mix) * np.array([128.0, 26.0, 112.0]))
+
+    # Synthwave horizon glow disc (ahead along -Z)
+    sun_x, sun_y = width * 0.50, height * 0.48
+    sun_core = np.exp(-((xx - sun_x) ** 2 + (yy - sun_y) ** 2) / (2.0 * 44.0**2))
+    sun_halo = np.exp(-((xx - sun_x) ** 2 + (yy - sun_y) ** 2) / (2.0 * 170.0**2))
+    sky += sun_halo[:, :, None] * np.array([92.0, 24.0, 86.0]) + sun_core[:, :, None] * np.array([150.0, 72.0, 110.0])
+
+    # Crisp high-altitude cyber starfield
     rng = np.random.default_rng(77)
-    noise = np.zeros((height, width), dtype=np.float64)
-    for octave, weight in enumerate((0.46, 0.26, 0.15, 0.08, 0.05)):
-        gh, gw = 6 * (2**octave), 12 * (2**octave)
-        grid = rng.integers(0, 256, (gh, gw), dtype=np.uint8)
-        grid[:, -1] = grid[:, 0]
-        layer = np.asarray(Image.fromarray(grid).resize((width, height), Image.Resampling.BICUBIC)) / 255.0
-        noise += layer * weight
+    star_y = rng.integers(12, int(height * 0.48), size=900)
+    star_x = rng.integers(0, width, size=900)
+    star_b = rng.uniform(140.0, 255.0, size=900)
+    for sx, sy, sb in zip(star_x, star_y, star_b):
+        sky[sy, sx] = np.maximum(sky[sy, sx], np.array([sb * 0.85, sb * 0.92, sb]))
 
-    cloud_band = (
-        0.95 * np.exp(-(((yy / height - 0.45) / 0.11) ** 2))
-        + 0.72 * np.exp(-(((yy / height - 0.62) / 0.15) ** 2))
-        + 0.38 * np.exp(-(((yy / height - 0.28) / 0.10) ** 2))
-    )
-    clouds = np.clip((noise - 0.47) * 4.1, 0.0, 0.92) * np.clip(cloud_band, 0.0, 1.0)
-    cloud_col = np.where(
-        (yy / height < 0.52)[:, :, None],
-        np.array([255.0, 254.0, 252.0]),
-        np.array([224.0, 238.0, 252.0]),
-    )
-    sky = sky * (1.0 - clouds[:, :, None]) + cloud_col * clouds[:, :, None]
-
-    # Bright sunlit halo in upper-left sky
-    sun_x, sun_y = width * 0.40, height * 0.33
-    sun_core = np.exp(-((xx - sun_x) ** 2 + (yy - sun_y) ** 2) / (2.0 * 32.0**2))
-    sun_halo = np.exp(-((xx - sun_x) ** 2 + (yy - sun_y) ** 2) / (2.0 * 110.0**2))
-    sky += sun_halo[:, :, None] * np.array([58.0, 52.0, 34.0]) + sun_core[:, :, None] * np.array([95.0, 90.0, 72.0])
-
-    Image.fromarray(np.clip(sky, 0, 255).astype(np.uint8)).save(folder / "daylight.jpg", quality=93)
+    Image.fromarray(np.clip(sky, 0, 255).astype(np.uint8)).save(folder / "daylight.jpg", quality=94)
 
     # Closed inward-facing UV sphere (radius = 380m in camera space -> never clips any geometry!)
     n_lon, n_lat = 48, 24
@@ -271,23 +261,27 @@ def generate_art(folder: Path) -> None:
     make_catch_texture(folder / "catch_beat.jpg", (56, 228, 255), (24, 52, 78))
     make_deflector_texture(folder / "deflector.jpg")
 
-    # Crisp PBR glass skyscraper curtain-wall textures
+    # Pistol Whip / Beat Saber dark obsidian skyscraper curtain-wall textures with crisp neon floor-lines!
     window_rng = np.random.default_rng(314)
-    for name, base in (
-        ("azure", (92, 156, 198)),
-        ("limestone", (206, 212, 218)),
-        ("indigo", (72, 114, 156)),
+    for name, base, glow in (
+        ("azure", (16, 28, 54), (36, 215, 255)),
+        ("limestone", (26, 20, 48), (242, 64, 168)),
+        ("indigo", (14, 18, 42), (255, 194, 52)),
     ):
-        facade = Image.new("RGB", (256, 512), tuple(int(c * 0.68) for c in base))
+        facade = Image.new("RGB", (256, 512), base)
         pen = ImageDraw.Draw(facade)
         for row in range(32):
+            is_neon_band = (row % 8 == 2)
             for col in range(16):
                 x0, y0 = col * 16, row * 16
-                refl = 11 * cos(col * 0.82 + row * 0.08) + 18 * (1.0 - row / 32.0)
-                val = window_rng.uniform(-12, 12) + refl
-                tint = tuple(int(np.clip(c + val, 0, 255)) for c in base)
-                pen.rectangle((x0 + 1, y0 + 1, x0 + 14, y0 + 13), fill=tint)
-                pen.line((x0, y0, x0, y0 + 15), fill=tuple(int(min(255, c * 0.82 + 48)) for c in base))
-        facade.save(folder / f"{name}.jpg", quality=93)
+                if is_neon_band:
+                    pen.rectangle((x0 + 1, y0 + 5, x0 + 14, y0 + 9), fill=glow)
+                elif window_rng.random() < 0.24:
+                    lit = tuple(int(base[i] * 0.35 + glow[i] * 0.65) for i in range(3))
+                    pen.rectangle((x0 + 2, y0 + 3, x0 + 13, y0 + 11), fill=lit)
+                else:
+                    dim = tuple(int(c * 1.25) for c in base)
+                    pen.rectangle((x0 + 2, y0 + 3, x0 + 13, y0 + 11), fill=dim)
+        facade.save(folder / f"{name}.jpg", quality=94)
 
     make_sky_sphere_and_texture(folder)

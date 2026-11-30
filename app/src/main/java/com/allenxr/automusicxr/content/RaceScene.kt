@@ -10,8 +10,8 @@ import kotlin.math.*
 
 private const val SCALE = 0.17f
 private const val DEG = 57.29578f
-private const val CHASE_CAM_Z = -1.34f
-private const val CHASE_PITCH_DEG = 13.5f
+private const val CHASE_CAM_Z = -1.36f
+private const val CHASE_PITCH_DEG = 12.0f
 private const val WHEEL_BASE_Y = 0.35f
 
 private val WHEEL_SLOTS = arrayOf(
@@ -36,7 +36,7 @@ internal class RaceScene(excerpt: Excerpt) {
     private val landingRing = group("landing_shockwave")
     private val markRing = group("mark_shockwave")
     private val strikeBurst = group("corner_strike_burst")
-    private val vizBars = mutableListOf<Entity>()
+    private val laserBeams = mutableListOf<Entity>()
 
     private var tileX = Int.MIN_VALUE
     private var tileZ = Int.MIN_VALUE
@@ -47,20 +47,27 @@ internal class RaceScene(excerpt: Excerpt) {
     private var lastFrame = 0
     private var lastNeonPulse = -1f
 
-    // Beat-reactive neon materials
-    private val neonCyan = unlit(0x30ebff)
-    private val neonGold = unlit(0xffcf40)
-    private val neonCoral = unlit(0xff422e)
-    private val neonMagenta = unlit(0xf43f97)
+    // Spring-damped chase camera state (frees the car visually from road glue so jumps & drops feel weighty!)
+    private var camWorldY = 0f
+    private var camInitialized = false
+    private var airZoom = 0f
 
-    // Supercar PBR materials (White-and-Crimson Trackmania Aero Prototype)
-    private val pearlBody = pbr(0xf5f8fc, metal = 0.32f, rough = 0.18f)
-    private val crimsonAero = pbr(0xf23829, metal = 0.42f, rough = 0.22f)
-    private val carbon = pbr(0x1b2434, metal = 0.36f, rough = 0.38f)
-    private val alloy = pbr(0xd4e2ea, metal = 0.82f, rough = 0.20f)
-    private val canopyGlass = pbr(0x163850, metal = 0.65f, rough = 0.10f)
-    private val tailLamp = unlit(0xff1e26)
-    private val boostFlame = unlit(0x45f3ff)
+    // Beat Saber / Pistol Whip reactive neon & laser materials
+    private val neonCyan = unlit(0x22eeff)
+    private val neonGold = unlit(0xffcf33)
+    private val neonCoral = unlit(0xff2e88)
+    private val neonMagenta = unlit(0xf43f97)
+    private val laserCyan = unlit(0x18e8ff)
+    private val laserMagenta = unlit(0xff2a9d)
+
+    // Supercar PBR materials (Pearl-White & Crimson Cyber Aero Prototype)
+    private val pearlBody = pbr(0xf5f8fc, metal = 0.42f, rough = 0.14f)
+    private val crimsonAero = pbr(0xff2855, metal = 0.50f, rough = 0.18f)
+    private val carbon = pbr(0x131926, metal = 0.44f, rough = 0.30f)
+    private val alloy = pbr(0xd8e8f5, metal = 0.88f, rough = 0.16f)
+    private val canopyGlass = pbr(0x102840, metal = 0.72f, rough = 0.08f)
+    private val tailLamp = unlit(0xff1e42)
+    private val boostFlame = unlit(0x38f6ff)
 
     val roots: List<Entity>
 
@@ -77,108 +84,117 @@ internal class RaceScene(excerpt: Excerpt) {
         cameraYaw.addChild(worldSpace)
         worldSpace.transform.setScaleVector(Vector3(SCALE))
 
-        // Closed UV sky sphere (depth-tested background, warm daylight clouds)
+        // Beat Saber / Pistol Whip cyber-twilight closed sky dome
         val skyMat = unlit(0xffffff).apply {
             setBaseColorTexture(tex("daylight.jpg"))
             setCullingMode(MaterialCullingMode.NONE)
         }
         sky.addChild(ModelEntity(mesh("panorama"), skyMat))
 
-        // World-locked afternoon sunlight + cool sky fill light inside cameraYaw so shadows track world azimuth!
-        val sun = group("sun_key_light").apply {
-            components.set(DirectionalLightComponent(Color4(1.0f, 0.94f, 0.84f, 1f), 2200f, true))
-            transform.setEulerAngles(EulerAngles(-50f, -36f, 0f))
+        // Bold Beat Saber concert sweeping diagonal sky-lasers inside the 3D Portal horizon!
+        val beamMesh = MeshResource.createBox(Vector3(0.095f, 24.0f, 0.095f), 0.012f)
+        for (i in 0 until 10) {
+            val side = if (i % 2 == 0) -1f else 1f
+            val tier = i / 2
+            val beam = group("stage_laser_$i")
+            val mat = when {
+                tier == 2 -> neonGold
+                side < 0f -> laserCyan
+                else -> laserMagenta
+            }
+            beam.addChild(ModelEntity(beamMesh, mat).apply {
+                transform.setPosition(Vector3(0f, 11.5f, 0f))
+            })
+            beam.transform.setPosition(Vector3(side * (3.2f + tier * 2.1f), -3.6f, -13.0f - tier * 4.2f))
+            cameraYaw.addChild(beam)
+            laserBeams.add(beam)
         }
-        val skyFill = group("sky_fill_light").apply {
-            components.set(DirectionalLightComponent(Color4(0.66f, 0.84f, 1.0f, 1f), 880f, false))
-            transform.setEulerAngles(EulerAngles(-28f, 144f, 0f))
-        }
-        val underFill = group("cloud_bounce_light").apply {
-            components.set(DirectionalLightComponent(Color4(0.85f, 0.90f, 0.98f, 1f), 420f, false))
-            transform.setEulerAngles(EulerAngles(55f, 20f, 0f))
-        }
-        cameraYaw.addChild(sun)
-        cameraYaw.addChild(skyFill)
-        cameraYaw.addChild(underFill)
 
-        // PBR Materials for Modular Trackmania Road & Cloud-Sea Skyline
+        // High-contrast cyber-twilight directional rim lighting (cool cyan key + magenta accent + clean bounce)
+        val keyLight = group("cyber_key_light").apply {
+            components.set(DirectionalLightComponent(Color4(0.86f, 0.94f, 1.0f, 1f), 2100f, true))
+            transform.setEulerAngles(EulerAngles(-46f, -32f, 0f))
+        }
+        val magentaRim = group("magenta_rim_light").apply {
+            components.set(DirectionalLightComponent(Color4(1.0f, 0.45f, 0.78f, 1f), 1050f, false))
+            transform.setEulerAngles(EulerAngles(-24f, 140f, 0f))
+        }
+        val cyanBounce = group("cyan_under_light").apply {
+            components.set(DirectionalLightComponent(Color4(0.35f, 0.85f, 1.0f, 1f), 560f, false))
+            transform.setEulerAngles(EulerAngles(52f, 20f, 0f))
+        }
+        cameraYaw.addChild(keyLight)
+        cameraYaw.addChild(magentaRim)
+        cameraYaw.addChild(cyanBounce)
+
+        // PBR Materials for Modular Trackmania / Beat Saber Cyber-Stage
         val sceneMaterials = mapOf<String, () -> Material>(
             "deck" to {
-                pbr(0xffffff, metal = 0.08f, rough = 0.58f).apply {
+                pbr(0xffffff, metal = 0.22f, rough = 0.34f).apply {
                     setBaseColorTexture(tex("asphalt.jpg"))
+                    setEmissiveColor(Color4(0.03f, 0.06f, 0.12f, 1f))
                 }
             },
             "boostDeck" to {
-                pbr(0xffffff, metal = 0.18f, rough = 0.34f).apply {
+                pbr(0xffffff, metal = 0.25f, rough = 0.26f).apply {
                     setBaseColorTexture(tex("booster.jpg"))
-                    setEmissiveColor(Color4(0.24f, 0.04f, 0.03f, 1f))
+                    setEmissiveColor(Color4(0.32f, 0.05f, 0.08f, 1f))
                 }
             },
             "catchVocal" to {
-                pbr(0xffffff, metal = 0.24f, rough = 0.28f).apply {
+                pbr(0xffffff, metal = 0.28f, rough = 0.24f).apply {
                     setBaseColorTexture(tex("catch_vocal.jpg"))
-                    setEmissiveColor(Color4(0.22f, 0.16f, 0.03f, 1f))
+                    setEmissiveColor(Color4(0.28f, 0.18f, 0.03f, 1f))
                 }
             },
             "catchBeat" to {
-                pbr(0xffffff, metal = 0.24f, rough = 0.28f).apply {
+                pbr(0xffffff, metal = 0.28f, rough = 0.24f).apply {
                     setBaseColorTexture(tex("catch_beat.jpg"))
-                    setEmissiveColor(Color4(0.03f, 0.18f, 0.24f, 1f))
+                    setEmissiveColor(Color4(0.04f, 0.22f, 0.28f, 1f))
                 }
             },
             "deflectorFace" to {
-                pbr(0xffffff, metal = 0.35f, rough = 0.26f).apply {
+                pbr(0xffffff, metal = 0.40f, rough = 0.22f).apply {
                     setBaseColorTexture(tex("deflector.jpg"))
-                    setEmissiveColor(Color4(0.26f, 0.04f, 0.03f, 1f))
+                    setEmissiveColor(Color4(0.34f, 0.04f, 0.06f, 1f))
                 }
             },
             "wallBlue" to {
-                pbr(0x0b8cff, metal = 0.26f, rough = 0.22f).apply {
-                    setEmissiveColor(Color4(0.02f, 0.10f, 0.22f, 1f))
+                pbr(0x0ea5e9, metal = 0.34f, rough = 0.18f).apply {
+                    setEmissiveColor(Color4(0.04f, 0.18f, 0.32f, 1f))
                 }
             },
-            "wallPearl" to { pbr(0xf2f6fb, metal = 0.06f, rough = 0.34f) },
-            "curbDark" to { pbr(0x1f2b3d, metal = 0.68f, rough = 0.34f) },
-            "underHull" to { pbr(0x152232, metal = 0.72f, rough = 0.40f) },
+            "wallPearl" to {
+                pbr(0xcbd5f5, metal = 0.18f, rough = 0.28f).apply {
+                    setEmissiveColor(Color4(0.06f, 0.08f, 0.14f, 1f))
+                }
+            },
+            "curbDark" to { pbr(0x141b2d, metal = 0.72f, rough = 0.28f) },
+            "underHull" to { pbr(0x0d1324, metal = 0.75f, rough = 0.35f) },
             "neonCyan" to { neonCyan },
             "neonGold" to { neonGold },
             "neonCoral" to { neonCoral },
-            "cloudLit" to {
-                pbr(0xfffaf2, metal = 0.0f, rough = 0.88f).apply {
-                    setEmissiveColor(Color4(0.18f, 0.17f, 0.15f, 1f))
-                }
-            },
-            "cloudTop" to {
-                pbr(0xffffff, metal = 0.0f, rough = 0.85f).apply {
-                    setEmissiveColor(Color4(0.22f, 0.22f, 0.22f, 1f))
-                }
-            },
-            "cloudShade" to {
-                pbr(0xd2e2f2, metal = 0.0f, rough = 0.90f).apply {
-                    setEmissiveColor(Color4(0.10f, 0.13f, 0.18f, 1f))
-                }
-            },
+            // Pistol Whip dark obsidian skyscrapers with emissive neon window strips
             "glass" to {
-                pbr(0xd8f0ff, metal = 0.65f, rough = 0.16f).apply {
+                pbr(0xffffff, metal = 0.65f, rough = 0.18f).apply {
                     setBaseColorTexture(tex("azure.jpg"))
+                    setEmissiveColor(Color4(0.04f, 0.12f, 0.18f, 1f))
                 }
             },
             "pearl" to {
-                pbr(0xf5f2eb, metal = 0.08f, rough = 0.56f).apply {
+                pbr(0xffffff, metal = 0.55f, rough = 0.22f).apply {
                     setBaseColorTexture(tex("limestone.jpg"))
+                    setEmissiveColor(Color4(0.12f, 0.04f, 0.14f, 1f))
                 }
             },
             "slate" to {
-                pbr(0xc4dcf2, metal = 0.52f, rough = 0.22f).apply {
+                pbr(0xffffff, metal = 0.60f, rough = 0.20f).apply {
                     setBaseColorTexture(tex("indigo.jpg"))
+                    setEmissiveColor(Color4(0.10f, 0.08f, 0.04f, 1f))
                 }
             },
-            "shade" to {
-                pbr(0x9ab4cc, metal = 0.45f, rough = 0.28f).apply {
-                    setBaseColorTexture(tex("indigo.jpg"))
-                }
-            },
-            "roof" to { pbr(0xe4e9ef, metal = 0.15f, rough = 0.60f) },
+            "shade" to { pbr(0x101528, metal = 0.50f, rough = 0.30f) },
+            "roof" to { pbr(0x181f36, metal = 0.35f, rough = 0.45f) },
         )
 
         for ((name, matFactory) in sceneMaterials) {
@@ -187,14 +203,14 @@ internal class RaceScene(excerpt: Excerpt) {
             }
         }
 
-        // Repeating lower metropolis carpet far beneath the sky circuit
+        // Repeating lower cyber-metropolis far beneath the sky circuit
         val tileDefs = listOf(
-            "cityGlass" to pbr(0xd0e8f8, metal = 0.55f, rough = 0.20f).apply { setBaseColorTexture(tex("azure.jpg")) },
-            "cityPearl" to pbr(0xedeae2, metal = 0.08f, rough = 0.62f).apply { setBaseColorTexture(tex("limestone.jpg")) },
-            "citySlate" to pbr(0xb8d0e8, metal = 0.45f, rough = 0.26f).apply { setBaseColorTexture(tex("indigo.jpg")) },
-            "cityShade" to pbr(0x8ea8c0, metal = 0.35f, rough = 0.35f).apply { setBaseColorTexture(tex("indigo.jpg")) },
-            "cityRoof" to pbr(0xdbe2ea, metal = 0.12f, rough = 0.65f),
-            "cityGround" to pbr(0x5e7688, metal = 0.05f, rough = 0.85f),
+            "cityGlass" to pbr(0xffffff, metal = 0.55f, rough = 0.22f).apply { setBaseColorTexture(tex("azure.jpg")) },
+            "cityPearl" to pbr(0xffffff, metal = 0.45f, rough = 0.28f).apply { setBaseColorTexture(tex("limestone.jpg")) },
+            "citySlate" to pbr(0xffffff, metal = 0.50f, rough = 0.24f).apply { setBaseColorTexture(tex("indigo.jpg")) },
+            "cityShade" to pbr(0x0c1020, metal = 0.40f, rough = 0.40f),
+            "cityRoof" to pbr(0x141b30, metal = 0.25f, rough = 0.55f),
+            "cityGround" to pbr(0x070a16, metal = 0.20f, rough = 0.80f),
         ).mapNotNull { (name, mat) ->
             if (name in excerpt.meshes) mesh(name) to mat else null
         }
@@ -208,42 +224,27 @@ internal class RaceScene(excerpt: Excerpt) {
             tiles.add(tile)
         }
 
-        // Landing shockwave pulse bars + Mark surround shockwave + Aerial corner-strike burst
-        val barMesh = MeshResource.createBox(Vector3(1.1f, 0.05f, 0.28f), 0.01f)
+        // Sleek Beat Saber Landing Impact Chevron Bars
+        val barMesh = MeshResource.createBox(Vector3(1.5f, 0.05f, 0.22f), 0.01f)
         for (side in listOf(-1f, 1f)) {
             landingRing.addChild(ModelEntity(barMesh, neonGold).apply {
-                transform.setPosition(Vector3(side * 2.4f, 0.08f, 0f))
+                transform.setPosition(Vector3(side * 2.5f, 0.08f, 0f))
             })
         }
         landingRing.transform.setScaleVector(Vector3(0.0001f))
         worldSpace.addChild(landingRing)
 
-        // Calibrated Mark surround shockwave ring under/around car (pulses on every Mark!)
-        val markBarMesh = MeshResource.createBox(Vector3(1.55f, 0.07f, 0.22f), 0.01f)
-        for (a in 0 until 6) {
-            val ang = a * (PI.toFloat() / 3f)
+        // Sleek Beat Saber Diamond Shockwave Ring expanding around the car on every calibrated Mark!
+        val markBarMesh = MeshResource.createBox(Vector3(2.2f, 0.055f, 0.14f), 0.008f)
+        for (k in 0 until 4) {
+            val ang = k * (PI.toFloat() * 0.5f) + PI.toFloat() * 0.25f
             markRing.addChild(ModelEntity(markBarMesh, neonMagenta).apply {
-                transform.setPosition(Vector3(sin(ang) * 2.8f, 0.22f, cos(ang) * 2.8f))
+                transform.setPosition(Vector3(sin(ang) * 2.4f, 0.35f, cos(ang) * 2.4f))
                 transform.setEulerAngles(EulerAngles(0f, ang * DEG, 0f))
             })
         }
         markRing.transform.setScaleVector(Vector3(0.0001f))
         worldSpace.addChild(markRing)
-
-        // 3D Surround Audio-Visualizer Halo Bars framing the outer 1.94 x 1.44 m Portal edge in stereo 3D!
-        val vizMesh = MeshResource.createBox(Vector3(0.020f, 0.068f, 0.016f), 0.004f)
-        for (i in 0 until 16) {
-            val theta = (i.toFloat() / 16f) * 2f * PI.toFloat()
-            val rx = 1.00f * cos(theta)
-            val ry = 0.74f * sin(theta)
-            val mat = if (i % 2 == 0) neonMagenta else neonCyan
-            val bar = group("viz_bar_$i")
-            bar.addChild(ModelEntity(vizMesh, mat))
-            bar.transform.setPosition(Vector3(rx, ry, 0.025f))
-            bar.transform.setEulerAngles(EulerAngles(0f, 0f, theta * DEG - 90f))
-            portal.addChild(bar)
-            vizBars.add(bar)
-        }
 
         val sparkMesh = MeshResource.createSphere(0.45f)
         strikeBurst.addChild(ModelEntity(sparkMesh, neonCoral))
@@ -258,12 +259,11 @@ internal class RaceScene(excerpt: Excerpt) {
     private fun buildCar() {
         car.addChild(contactShadow)
         val shadowDisc = MeshResource.createCylinder(1f, 0.008f)
-        contactShadow.addChild(ModelEntity(shadowDisc, unlit(0x101824)).apply {
+        contactShadow.addChild(ModelEntity(shadowDisc, unlit(0x080c18)).apply {
             transform.setScaleVector(Vector3(1.06f, 1f, 1.96f))
             transform.setPosition(Vector3(0f, 0.02f, 0.04f))
         })
 
-        // Main pearl-white aero coachwork + tinted glass canopy
         car.addChild(ModelEntity(mesh("coachwork"), pearlBody))
         car.addChild(ModelEntity(mesh("canopy"), canopyGlass))
 
@@ -274,24 +274,19 @@ internal class RaceScene(excerpt: Excerpt) {
             return e
         }
 
-        // Crimson Trackmania center racing stripe & front splitter
         part(0.36f, 0.04f, 1.55f, 0f, 0.56f, -1.05f, crimsonAero)
         part(1.82f, 0.06f, 0.34f, 0f, 0.14f, -1.90f, carbon)
-
-        // Rear diffuser, twin exhaust thrusters, and full-width LED tail lightbar
         part(1.88f, 0.26f, 0.14f, 0f, 0.42f, 1.86f, carbon)
         part(1.56f, 0.055f, 0.08f, 0f, 0.56f, 1.93f, tailLamp)
         for (side in listOf(-1f, 1f)) {
             part(0.24f, 0.085f, 0.09f, side * 0.66f, 0.54f, 1.935f, tailLamp)
             part(0.20f, 0.10f, 0.16f, side * 0.54f, 0.30f, 1.90f, alloy)
-            val flame = part(0.13f, 0.065f, 0.18f, side * 0.54f, 0.30f, 1.99f, boostFlame)
+            val flame = part(0.14f, 0.07f, 0.22f, side * 0.54f, 0.30f, 2.02f, boostFlame)
             thrusters.add(flame)
-            // Crimson sidepods & aero mirrors
             part(0.14f, 0.12f, 2.38f, side * 0.98f, 0.22f, -0.02f, crimsonAero)
             part(0.18f, 0.09f, 0.24f, side * 1.02f, 0.66f, -0.52f, crimsonAero)
         }
 
-        // Sculpted GT swan-neck rear wing
         part(2.14f, 0.065f, 0.42f, 0f, 0.96f, 1.60f, carbon)
         part(2.14f, 0.025f, 0.11f, 0f, 0.99f, 1.76f, crimsonAero)
         for (side in listOf(-1f, 1f)) {
@@ -299,7 +294,6 @@ internal class RaceScene(excerpt: Excerpt) {
             part(0.05f, 0.20f, 0.48f, side * 1.07f, 0.94f, 1.60f, crimsonAero)
         }
 
-        // 4 Independent MuJoCo-driven suspension struts + spinning wide racing slicks
         val tireMesh = MeshResource.createCylinder(0.35f, 0.28f)
         val rimMesh = MeshResource.createCylinder(0.23f, 0.29f)
         val spokeMesh = MeshResource.createBox(Vector3(0.30f, 0.045f, 0.38f), 0.008f)
@@ -322,16 +316,37 @@ internal class RaceScene(excerpt: Excerpt) {
     }
 
     fun draw(pose: Pose, frame: Int, excerpt: Excerpt) {
-        // Smooth chase camera tracks COM trajectory direction (decoupled from car 360 spins/rolls!)
+        val dtSec = ((frame - lastFrame).coerceIn(0, 4800)).toFloat() / excerpt.sampleRate
+        lastFrame = frame
+
+        // Spring-damped vertical camera tracking: car visibly LEAPS UP on takeoff and PLUNGES DOWN on landing!
+        if (!camInitialized || dtSec > 0.4f) {
+            camWorldY = pose.height
+            airZoom = 0f
+            camInitialized = true
+        } else {
+            // Slower vertical follow in air -> huge dramatic sense of height, hangtime & gravity!
+            val followRate = if (pose.grounded) 7.5f else 3.2f
+            val alpha = 1f - exp(-followRate * dtSec.coerceAtLeast(0.004f))
+            camWorldY += (pose.height - camWorldY) * alpha
+            camWorldY = camWorldY.coerceIn(pose.height - 3.6f, pose.height + 3.2f)
+
+            val targetZoom = if (pose.grounded) 0f else -0.18f
+            airZoom += (targetZoom - airZoom) * (1f - exp(-5.0f * dtSec.coerceAtLeast(0.004f)))
+        }
+
+        val lastLand = excerpt.landings.lastOrNull { it <= frame }
+        val sinceLand = if (lastLand == null) 5f else (frame - lastLand).toFloat() / excerpt.sampleRate
+        // Crisp 150ms landing weight punch on camera so every Beat-1 touchdown feels visceral!
+        val landPunch = if (sinceLand < 0.18f) sin((sinceLand / 0.18f) * PI.toFloat()) * 0.048f else 0f
+
         val lagFrames = (excerpt.sampleRate * 0.16f).toInt()
         val followYaw = excerpt.poseAt(frame - lagFrames).velHeading
-        val pastHeight = excerpt.poseAt(frame - excerpt.sampleRate / 5).height
-        val climbDelta = (pose.height - pastHeight).coerceIn(-2.2f, 2.2f)
-        val camY = -0.58f + 0.045f * climbDelta
+        val camY = -0.46f - landPunch
 
         cameraYaw.transform.setEulerAngles(EulerAngles(0f, followYaw * DEG, 0f))
-        chasePitch.transform.setPosition(Vector3(0f, camY, CHASE_CAM_Z))
-        worldSpace.transform.setPosition(Vector3(-pose.x * SCALE, -pose.height * SCALE, -pose.z * SCALE))
+        chasePitch.transform.setPosition(Vector3(0f, camY, CHASE_CAM_Z + airZoom))
+        worldSpace.transform.setPosition(Vector3(-pose.x * SCALE, -camWorldY * SCALE, -pose.z * SCALE))
 
         // Update repeating distant below-city tiles
         val span = excerpt.cityTileSpan
@@ -348,16 +363,13 @@ internal class RaceScene(excerpt: Excerpt) {
             }
         }
 
-        // Exact 1-to-1 rigid-body position & quaternion inside worldSpace!
+        // Exact 1-to-1 rigid-body position & quaternion inside worldSpace
         car.transform.setPosition(Vector3(pose.x, pose.height, pose.z))
         car.transform.setQuaternion(pose.quat)
         contactShadow.transform.setScaleVector(Vector3(if (pose.grounded) 1f else 0.0001f))
 
-        // Exact MuJoCo 4-wheel suspension travel + high-speed wheel rotation
-        val dtSec = ((frame - lastFrame).coerceIn(0, 4800)).toFloat() / excerpt.sampleRate
-        lastFrame = frame
+        // True MuJoCo 4-wheel suspension travel (40 cm travel: visible droop in air & squash on landing!)
         spinAngleDeg = (spinAngleDeg - dtSec * 60f / 0.35f * DEG) % 360f
-
         val suspArr = floatArrayOf(pose.s0, pose.s1, pose.s2, pose.s3)
         for (i in 0..3) {
             wheels[i].transform.setPosition(
@@ -366,63 +378,68 @@ internal class RaceScene(excerpt: Excerpt) {
             wheelSpinners[i].transform.setEulerAngles(EulerAngles(spinAngleDeg, 0f, 0f))
         }
 
-        // Beat & Calibrated-Mark reactive neon pulse across the sky circuit + 3D surround visualizer!
+        // Beat Saber / Pistol Whip reactive neon & sweeping concert laser show driven by calibrated Marks!
         val bIdx = excerpt.beats.binarySearch(frame).let { if (it >= 0) it else (-it - 2).coerceAtLeast(0) }
         val beatElapsed = if (excerpt.beats.isNotEmpty()) {
             ((frame - excerpt.beats[bIdx]).coerceAtLeast(0)).toFloat() / excerpt.sampleRate
         } else 1f
-        val beatPulse = exp(-beatElapsed * 9.5f)
+        val beatPulse = exp(-beatElapsed * 9.0f)
 
         val lastMark = excerpt.latestMark(frame)
         val sinceMark = if (lastMark != null) {
             ((frame - lastMark.sample).coerceAtLeast(0)).toFloat() / excerpt.sampleRate
         } else 5f
         val markBoost = when (lastMark?.tier ?: 1) {
-            3 -> 1.55f
-            2 -> 1.25f
+            3 -> 1.65f
+            2 -> 1.30f
             else -> 0.95f
         }
-        val markPulse = if (sinceMark < 0.45f) (exp(-sinceMark * 8.0f) * markBoost).coerceAtMost(1.35f) else 0f
+        val markPulse = if (sinceMark < 0.42f) (exp(-sinceMark * 7.5f) * markBoost).coerceAtMost(1.4f) else 0f
         val combinedPulse = max(beatPulse, markPulse.coerceAtMost(1f))
 
-        if (abs(combinedPulse - lastNeonPulse) > 0.06f) {
+        if (abs(combinedPulse - lastNeonPulse) > 0.05f) {
             lastNeonPulse = combinedPulse
-            neonCyan.setBaseColor(Color4(0.14f + 0.34f * combinedPulse, 0.80f + 0.20f * combinedPulse, 1.0f, 1f))
-            neonGold.setBaseColor(Color4(1.0f, 0.74f + 0.26f * combinedPulse, 0.16f + 0.38f * combinedPulse, 1f))
-            neonCoral.setBaseColor(Color4(1.0f, 0.22f + 0.32f * combinedPulse, 0.16f + 0.24f * combinedPulse, 1f))
+            neonCyan.setBaseColor(Color4(0.10f + 0.38f * combinedPulse, 0.78f + 0.22f * combinedPulse, 1.0f, 1f))
+            neonGold.setBaseColor(Color4(1.0f, 0.72f + 0.28f * combinedPulse, 0.14f + 0.44f * combinedPulse, 1f))
+            neonCoral.setBaseColor(Color4(1.0f, 0.16f + 0.42f * combinedPulse, 0.48f + 0.34f * combinedPulse, 1f))
             neonMagenta.setBaseColor(
                 Color4(
-                    0.96f,
-                    (0.22f + 0.56f * markPulse.coerceAtMost(1f)).coerceAtMost(1f),
-                    (0.58f + 0.34f * combinedPulse).coerceAtMost(1f),
+                    0.98f,
+                    (0.18f + 0.62f * markPulse.coerceAtMost(1f)).coerceAtMost(1f),
+                    (0.58f + 0.38f * combinedPulse).coerceAtMost(1f),
                     1f,
                 )
             )
+            laserCyan.setBaseColor(Color4(0.12f + 0.55f * markPulse.coerceAtMost(1f), 0.84f + 0.16f * combinedPulse, 1.0f, 1f))
+            laserMagenta.setBaseColor(Color4(1.0f, 0.18f + 0.55f * markPulse.coerceAtMost(1f), 0.64f + 0.30f * combinedPulse, 1f))
         }
 
-        // Drive 16 3D surround visualizer bars around the Portal perimeter
-        val env = excerpt.envAt(frame)
+        // Animate 6 Beat Saber sweeping sky-lasers symmetrically on every beat & Mark!
         val tSec = frame.toFloat() / excerpt.sampleRate
-        for (i in vizBars.indices) {
-            val wave = 0.55f + 0.45f * sin(tSec * (7.0f + i * 0.45f) + i * 0.9f)
-            val sy = (0.35f + 1.45f * env * wave + 1.85f * markPulse).coerceIn(0.25f, 3.2f)
-            val sx = 1.0f + 0.55f * markPulse
-            vizBars[i].transform.setScaleVector(Vector3(sx, sy, 1f))
+        for (i in laserBeams.indices) {
+            val side = if (i % 2 == 0) -1f else 1f
+            val tier = i / 2
+            val sweep = sin(tSec * (1.25f + tier * 0.45f) + tier * 1.1f) * 20f
+            val baseTilt = side * (22f + tier * 9f)
+            val rollDeg = baseTilt + side * sweep
+            laserBeams[i].transform.setEulerAngles(EulerAngles(14f - tier * 4f, 0f, rollDeg))
+            val widthScale = 0.75f + 1.85f * markPulse
+            laserBeams[i].transform.setScaleVector(Vector3(widthScale, 1.0f + 0.35f * markPulse, widthScale))
         }
 
-        val flameScale = if (pose.grounded) 0.85f + 0.65f * combinedPulse else 0.45f + 0.50f * markPulse
+        val flameScale = if (pose.grounded) 0.85f + 0.75f * combinedPulse else 0.55f + 0.65f * markPulse
         for (t in thrusters) {
             t.transform.setScaleVector(Vector3(1f, 1f, flameScale))
         }
 
-        // Calibrated Mark surround shockwave around car
-        if (lastMark != null && sinceMark < 0.24f) {
+        // Beat Saber diamond shockwave around car on every calibrated Mark!
+        if (lastMark != null && sinceMark < 0.26f) {
             if (litMark != lastMark.sample) {
                 markRing.transform.setPosition(Vector3(pose.x, pose.height, pose.z))
                 markRing.transform.setEulerAngles(EulerAngles(0f, -pose.velHeading * DEG, 0f))
                 litMark = lastMark.sample
             }
-            val expandM = (0.75f + sinceMark * 7.5f) * markBoost
+            val expandM = (0.75f + sinceMark * 8.2f) * markBoost
             markRing.transform.setScaleVector(Vector3(expandM, 1f, expandM))
         } else if (litMark >= 0) {
             markRing.transform.setScaleVector(Vector3(0.0001f))
@@ -430,16 +447,14 @@ internal class RaceScene(excerpt: Excerpt) {
         }
 
         // Landing shockwave flash on Catch Deck
-        val lastLand = excerpt.landings.lastOrNull { it <= frame }
-        val sinceLand = if (lastLand == null) 5f else (frame - lastLand).toFloat() / excerpt.sampleRate
-        if (lastLand != null && sinceLand < 0.18f) {
+        if (lastLand != null && sinceLand < 0.20f) {
             if (litLanding != lastLand) {
                 val lp = excerpt.poseAt(lastLand)
                 landingRing.transform.setPosition(Vector3(lp.x, lp.height, lp.z))
                 landingRing.transform.setEulerAngles(EulerAngles(0f, -lp.velHeading * DEG, 0f))
                 litLanding = lastLand
             }
-            val expand = 0.9f + sinceLand * 4.5f
+            val expand = 0.95f + sinceLand * 5.2f
             landingRing.transform.setScaleVector(Vector3(expand, 1f, expand))
         } else if (litLanding >= 0) {
             landingRing.transform.setScaleVector(Vector3(0.0001f))
@@ -449,13 +464,13 @@ internal class RaceScene(excerpt: Excerpt) {
         // Aerial corner-strike impact burst
         val lastHit = excerpt.stuntImpacts.lastOrNull { it <= frame }
         val sinceHit = if (lastHit == null) 5f else (frame - lastHit).toFloat() / excerpt.sampleRate
-        if (lastHit != null && sinceHit < 0.22f) {
+        if (lastHit != null && sinceHit < 0.24f) {
             if (litImpact != lastHit) {
                 val hp = excerpt.poseAt(lastHit)
                 strikeBurst.transform.setPosition(Vector3(hp.x, hp.height + 0.45f, hp.z))
                 litImpact = lastHit
             }
-            val s = (1.8f - sinceHit * 6.5f).coerceAtLeast(0.05f)
+            val s = (2.1f - sinceHit * 7.2f).coerceAtLeast(0.05f)
             strikeBurst.transform.setScaleVector(Vector3(s))
         } else if (litImpact >= 0) {
             strikeBurst.transform.setScaleVector(Vector3(0.0001f))

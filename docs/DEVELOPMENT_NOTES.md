@@ -2,6 +2,22 @@
 
 接手时先看最近一条记录。每次提交在顶部追加日期、改变的选择、证据、仍未验证的部分和下次最小实验。能影响用户体验或使用方式的结论，同步回 [PRD](PRD.md) 和 [README](../README.md)；数据边界有变化，同时修订[技术方案](ARCHITECTURE.md)。
 
+## 2026-11-30 · v1.1.0 三段变速精准卡点、手动 Mark 规律沉淀与端上三轨节奏 HUD / 环绕光效
+
+- **根因诊断（为什么 v1.0 感觉“完全没卡上”）**。通过 1ms 短窗瞬态分析 + UVR 纯人声 + `faster-whisper` 逐字对齐 + 无损 FLAC 多轨试听与产品负责人全曲 **154 次 `pointerdown` 手动 Mark** 验证，锁定三大根因：
+  1. 《与天齐》为三段真实变速 DJ 混音：**前奏 `125.00 BPM` → 上半段 `127.52 BPM` → 下半段 `128.00 BPM`**，旧版硬锁单一 128 BPM 导致前奏与上半段持续漂移，且在静音留白段乱打拍子。
+  2. 人耳真正踩拍的主脉搏是严格交替的 **Half-Time `Beat 1 ↔ Beat 3`（每 2 拍 ≈ 0.94s）**：154 次手动 Mark 中 **Beat 1 占 48.7%、Beat 3 占 47.4%、Beat 2 与 Beat 4 均为 0.0%**；「重 + 黄底字」王炸卡点召回率 **97.6%（41/42）**；低频抽空留白处（`58.17s` / `105.09s` / `121.97s` Drop 前）自然空出 4 拍蓄力；人类点击存在稳定 `-36.6 ms` 预判提前手感。
+  3. 旧版 `planner.py` 平均每 4.5 拍（2.1s）才跳一次并混用 442 个无名颤音波峰，与人耳 `Beat 1 ↔ Beat 3` 骨架脱节。
+- **核心改动与沉淀**。
+  1. 新建通用长期规范 [RHYTHM_CHOREOGRAPHY_RULES.md](RHYTHM_CHOREOGRAPHY_RULES.md) 并写入 `AGENTS.md` 作为未来新歌必读记忆；新增离线三轨试听与打点工具 `tools/rhythm_demo.py`、`tools/serve_rhythm_demo.py` 与校准脚本 `tools/build_calibrated_chart.py`，并将本次 154 个原始 Mark 存档至 `tools/charts/yutianqi-user-marks.json`。
+  2. 校准输出 **155 个主 Mark**（消除中位 `22.1 ms` 手抖误差，统一保留 `-32 ms` 自然提前手感：`4` 处 Tier-3 DROP 爆点、`65` 处 Tier-2 重鼓/王炸、`86` 处 Tier-1 节奏承接点）。
+  3. 重写 `tools/trackgen/planner.py` 使全曲每一次起跳与落地严格锁死 Beat 1 / Beat 3（Drop 抽空留白自动触发跨 4 拍空中双周擦板特技砸落接坡），并在 `tools/trackgen/preview.py` 补齐中段航向对齐守卫与终点台防误触发保护，同时把三轨谱面与包络写入 `track.json`。
+  4. 端上升级 `Excerpt.kt`、`RaceScene.kt`、`HomeVolume.kt` 并新增 `RhythmHud.kt`（`versionCode = 7`, `versionName = "1.1.0-beat13-rhythm-hud"`）：画面底部新增 **鼓点 / 歌词逐字 / 校准 Mark 三轨实时滚动 HUD + 逐字卡拉 OK**；周围叠加 B 站/YouTube 纯音乐风格边框光晕、左右对称 16 段实时频谱柱、窗周 16 根 3D 环绕频谱光柱与车底 Mark 冲击波环。
+- **桌面实测证据**。
+  - `python tools/trackgen/verify.py` 全门禁通过：`60 MuJoCo islands | 59 flights | 8 stunts | Landing P95 = 10.4 ms | Gravity median = 9.78 m/s² | 0 grounded inversions / 0 reverse / 0 unintended air flips | Wallride counterfactual 7.7° vs 0.24° | CornerStrike counterfactual 1.85 turns vs 0.0000 turns`。
+  - `.\gradlew.bat assembleDebug` 编译打包成功（`app/build/outputs/apk/debug/app-debug.apk`），并导出至 `build/delivery/AutoMusicXR-v1.1.0-beat13-rhythm-hud-debug.apk`。
+- **仍未验证（待 PICO 模拟器 / 真机实测）**。真机或 PICO Emulator 下三轨 HUD 的字号可读性、周围频谱与 3D 窗周光柱在 72 Hz 下的帧耗时 P95，以及实听 `-32 ms` 提前视觉特效与扬声器声画同步体感。
+
 ## 2026-11-25 · v1.0 全曲 MuJoCo 刚体物理、128 BPM 曲式编排与云海城市 PBR 重构
 
 - **根因诊断与架构重构**。复盘 v0.5（基线 `e383a2a`）四项核心缺陷并彻底重写离线管线与端上渲染：

@@ -42,6 +42,8 @@ def compile_preview(author: Path, output: Path) -> None:
     t_start = time.perf_counter()
     music = json.loads((author / "music-map.json").read_text(encoding="utf-8"))
     vocal = json.loads((author / "vocal-map.json").read_text(encoding="utf-8"))
+    chart_path = author / "rhythm-chart.json"
+    chart = json.loads(chart_path.read_text(encoding="utf-8")) if chart_path.exists() else None
     rate = int(music["sampleRate"])
     frames = int(music["frameCount"])
 
@@ -51,8 +53,10 @@ def compile_preview(author: Path, output: Path) -> None:
             raise ValueError("song.wav PCM digest does not match music-map.json")
     if vocal["pcmSha256"] != music["pcmSha256"]:
         raise ValueError("vocal-map.json belongs to a different audio master")
+    if chart is not None and chart["pcmSha256"] != music["pcmSha256"]:
+        raise ValueError("rhythm-chart.json belongs to a different audio master")
 
-    plans = build_choreography(music, vocal)
+    plans = build_choreography(music, vocal, chart)
     cp = make_initial_checkpoint(np.zeros(3), yaw=0.0, pitch=0.0, speed=54.0)
 
     poses: list[list[float | int]] = []
@@ -127,7 +131,8 @@ def compile_preview(author: Path, output: Path) -> None:
             e_pitch = max(4.5, level_lip)
 
         next_g_dur = (plans[i + 1].off_sample - plans[i + 1].start_sample) / rate if i + 1 < len(plans) else 0.0
-        can_stunt = next_g_dur >= 0.72
+        next_is_finish = (i + 1 < len(plans) and plans[i + 1].desired_style == "finish")
+        can_stunt = next_g_dur >= 0.72 and not next_is_finish
 
         if style == "corkscrew" and f_dur >= 1.0 and can_stunt:
             roll_dir = 1.0 if (i % 2 == 0) else -1.0
@@ -255,6 +260,16 @@ def compile_preview(author: Path, output: Path) -> None:
                         return False
                 if not check_air and abs(float(end.angvel[1])) > 0.55:
                     return False
+                if not check_air:
+                    t_skip = 0.55 if island_style == "funnel" else 0.0
+                    for s in st_list:
+                        if s.t < t_skip or not s.grounded:
+                            continue
+                        svh = float(hypot(s.vel[0], s.vel[2]))
+                        if svh > 4.0:
+                            sfwd = -s.rot[:, 2]
+                            if float((sfwd[0] * s.vel[0] + sfwd[2] * s.vel[2]) / svh) < 0.62:
+                                return False
                 min_up = min(float(s.rot[1, 1]) for s in st_list)
                 # Banked wallrides intentionally lean up to ~40 deg (cos 45 = 0.707, cos 52 = 0.61)
                 up_floor = 0.60 if (not check_air and island_style == "wallride") else (0.74 if check_air else 0.74)
@@ -421,7 +436,14 @@ def compile_preview(author: Path, output: Path) -> None:
         "stunts": stunt_highlights,
         "anchors": anchors,
     }
-    (output / "track.json").write_text(json.dumps(track, separators=(",", ":")), encoding="utf-8")
+    if chart is not None:
+        track["envFps"] = chart["envFps"]
+        track["songEnv"] = chart["songEnv"]
+        track["rhythmDrums"] = chart["rhythmDrums"]
+        track["rhythmChars"] = chart["rhythmChars"]
+        track["rhythmLines"] = chart["rhythmLines"]
+        track["userMarks"] = chart["userMarks"]
+    (output / "track.json").write_text(json.dumps(track, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     shutil.copyfile(author / "song.wav", output / "song.wav")
 
     style_counts = dict(Counter(m["style"] for m in islands_meta))

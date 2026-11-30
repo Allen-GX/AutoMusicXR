@@ -50,4 +50,10 @@ flowchart LR
   - `grounded`: 车轮接地标志（`0` 或 `1`）
 - `jumps`: `[offSample, landSample]` 腾空区间列表
 - `stunts`: 空中偏心擦板旋转（`corner_strike`）与滚筒翻滚（`corkscrew`）事件及碰撞样本记录
-- `beats` / `sections` / `islands` / `anchors`: 节拍网格、曲式分段、路岛物理指标与音头对齐溯源表
+- `beats` / `sections` / `islands` / `anchors`: 节拍网格、三段变速曲式分段、路岛物理指标与音头对齐溯源表
+- `rhythmDrums` / `rhythmChars` / `rhythmLines` / `userMarks` / `songEnv` / `envFps`（v1.1.0 向后兼容扩展字段）：
+  - `rhythmDrums`: `[[sample, kindCode], ...]`（`0=咚, 1=重, 2=爆, 3=哒, 4=过门`）
+  - `rhythmChars`: `[[sample, "字", accent01], ...]`（58 句 / 391 汉字精对齐起音）
+  - `rhythmLines`: `[[startSample, endSample, "整句", firstCharIdx, charCount], ...]`
+  - `userMarks`: `[[feelSample, tier, label, anchorSample, beatInBar], ...]`（155 个消除随机抖动并保留 `-32 ms` 自然提前手感的主卡点）
+  - `songEnv` (`envFps = 25`): 归一化响度包络，驱动端上 `RhythmHud.kt` 两侧对称频谱柱与 `RaceScene.kt` 窗周 16 根 3D 环绕频谱光柱及车底 Mark 脉冲环。

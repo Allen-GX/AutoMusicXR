@@ -12,6 +12,7 @@ import com.pico.spatial.core.math.Quat
 import org.json.JSONObject
 import java.io.DataInputStream
 import java.security.MessageDigest
+import kotlin.math.floor
 
 internal data class Pose(
     val sample: Int,
@@ -27,6 +28,28 @@ internal data class Pose(
     val grounded: Boolean,
 )
 
+/** kind: 0=kick, 1=kick_heavy(重), 2=drop(爆), 3=snare(哒), 4=snare_fill */
+internal data class DrumEvent(val sample: Int, val kind: Int)
+
+internal data class LyricCharEvent(val sample: Int, val ch: String, val accent: Boolean)
+
+internal data class LyricLineEvent(
+    val startSample: Int,
+    val endSample: Int,
+    val text: String,
+    val firstCharIdx: Int,
+    val charCount: Int,
+)
+
+/** Calibrated user Mark event (jitter removed, -32 ms anticipation lead preserved). */
+internal data class UserMarkEvent(
+    val sample: Int,
+    val tier: Int,
+    val label: String,
+    val anchorSample: Int,
+    val beatInBar: Int,
+)
+
 internal class Excerpt private constructor(
     val sampleRate: Int,
     val frameCount: Int,
@@ -36,6 +59,12 @@ internal class Excerpt private constructor(
     val takeoffs: List<Int>,
     val beats: List<Int>,
     val stuntImpacts: List<Int>,
+    val rhythmDrums: List<DrumEvent>,
+    val rhythmChars: List<LyricCharEvent>,
+    val rhythmLines: List<LyricLineEvent>,
+    val userMarks: List<UserMarkEvent>,
+    val envFps: Int,
+    val songEnv: IntArray,
     private val poses: List<Pose>,
 ) {
     fun poseAt(frame: Int): Pose {
@@ -64,6 +93,23 @@ internal class Excerpt private constructor(
             s3 = mix(a.s3, b.s3),
             grounded = if (t < 0.5f) a.grounded else b.grounded,
         )
+    }
+
+    fun envAt(frame: Int): Float {
+        if (songEnv.isEmpty() || envFps <= 0) return 0f
+        val fPos = (frame.toFloat() / sampleRate) * envFps
+        val i0 = floor(fPos).toInt().coerceIn(0, songEnv.size - 1)
+        val i1 = (i0 + 1).coerceAtMost(songEnv.size - 1)
+        val frac = (fPos - i0).coerceIn(0f, 1f)
+        return (songEnv[i0] * (1f - frac) + songEnv[i1] * frac) / 100f
+    }
+
+    /** Returns the latest UserMarkEvent whose sample <= frame, or null if before first mark. */
+    fun latestMark(frame: Int): UserMarkEvent? {
+        if (userMarks.isEmpty()) return null
+        val idx = userMarks.binarySearchBy(frame) { it.sample }
+        val pos = if (idx >= 0) idx else (-idx - 2)
+        return if (pos in userMarks.indices) userMarks[pos] else null
     }
 
     companion object {
@@ -138,8 +184,68 @@ internal class Excerpt private constructor(
                 }
             }
 
+            val drumsArr = track.optJSONArray("rhythmDrums")
+            val rhythmDrums = if (drumsArr != null) {
+                List(drumsArr.length()) { i ->
+                    val a = drumsArr.getJSONArray(i)
+                    DrumEvent(a.getInt(0), a.getInt(1))
+                }
+            } else emptyList()
+
+            val charsArr = track.optJSONArray("rhythmChars")
+            val rhythmChars = if (charsArr != null) {
+                List(charsArr.length()) { i ->
+                    val a = charsArr.getJSONArray(i)
+                    LyricCharEvent(a.getInt(0), a.getString(1), a.getInt(2) != 0)
+                }
+            } else emptyList()
+
+            val linesArr = track.optJSONArray("rhythmLines")
+            val rhythmLines = if (linesArr != null) {
+                List(linesArr.length()) { i ->
+                    val a = linesArr.getJSONArray(i)
+                    LyricLineEvent(a.getInt(0), a.getInt(1), a.getString(2), a.getInt(3), a.getInt(4))
+                }
+            } else emptyList()
+
+            val marksArr = track.optJSONArray("userMarks")
+            val userMarks = if (marksArr != null) {
+                List(marksArr.length()) { i ->
+                    val a = marksArr.getJSONArray(i)
+                    UserMarkEvent(
+                        sample = a.getInt(0),
+                        tier = a.getInt(1),
+                        label = a.optString(2, "★"),
+                        anchorSample = a.optInt(3, a.getInt(0)),
+                        beatInBar = a.optInt(4, 1),
+                    )
+                }
+            } else emptyList()
+
+            val envFps = track.optInt("envFps", 25)
+            val envArr = track.optJSONArray("songEnv")
+            val songEnv = if (envArr != null) {
+                IntArray(envArr.length()) { i -> envArr.getInt(i) }
+            } else IntArray(0)
+
             val tileSpan = track.optDouble("cityTileSpan", 230.0).toFloat()
-            return Excerpt(rate, frames, tileSpan, meshes, landings, takeoffs, beats, impacts, poses)
+            return Excerpt(
+                rate,
+                frames,
+                tileSpan,
+                meshes,
+                landings,
+                takeoffs,
+                beats,
+                impacts,
+                rhythmDrums,
+                rhythmChars,
+                rhythmLines,
+                userMarks,
+                envFps,
+                songEnv,
+                poses,
+            )
         }
     }
 }

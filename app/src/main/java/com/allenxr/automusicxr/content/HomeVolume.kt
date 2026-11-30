@@ -121,6 +121,7 @@ private fun RacePlayback(excerpt: Excerpt, onStop: (String?) -> Unit) {
     val context = LocalContext.current
     var scene by remember(excerpt) { mutableStateOf<RaceScene?>(null) }
     var sceneError by remember(excerpt) { mutableStateOf<Exception?>(null) }
+    var currentFrame by remember(excerpt) { mutableIntStateOf(0) }
 
     DisposableEffect(scene) {
         val created = scene
@@ -139,6 +140,7 @@ private fun RacePlayback(excerpt: Excerpt, onStop: (String?) -> Unit) {
         val ready = scene ?: return@LaunchedEffect
         var clock: ExcerptClock? = null
         try {
+            currentFrame = 0
             ready.draw(excerpt.poseAt(0), 0, excerpt)
             // Allow native SpatialPack mesh/texture uploads to settle so frame 0 renders complete PBR geometry
             delay(700L)
@@ -148,6 +150,7 @@ private fun RacePlayback(excerpt: Excerpt, onStop: (String?) -> Unit) {
             var jumpIndex = 0
             while (true) {
                 val frame = withFrameNanos { active.playedFrames() }
+                currentFrame = frame
                 ready.draw(excerpt.poseAt(frame), frame, excerpt)
                 while (jumpIndex < excerpt.landings.size && frame >= excerpt.landings[jumpIndex]) {
                     Log.i(LOG_TAG, "Landing " + (jumpIndex + 1) + " at sample " + excerpt.landings[jumpIndex])
@@ -179,6 +182,11 @@ private fun RacePlayback(excerpt: Excerpt, onStop: (String?) -> Unit) {
                 sceneError = e
             }
         })
+        RhythmHudOverlay(
+            excerpt = excerpt,
+            frameProvider = { currentFrame },
+            modifier = Modifier.fillMaxSize(),
+        )
         Button(
             modifier = Modifier.align(Alignment.TopStart).padding(52.dp)
                 .zOffset { 380.dp.toPx() }.width(130.dp).testTag("exit-race"),

@@ -34,11 +34,14 @@ internal class RaceScene(excerpt: Excerpt) {
     private val wheelSpinners = mutableListOf<Entity>()
     private val tiles = mutableListOf<Entity>()
     private val landingRing = group("landing_shockwave")
+    private val markRing = group("mark_shockwave")
     private val strikeBurst = group("corner_strike_burst")
+    private val vizBars = mutableListOf<Entity>()
 
     private var tileX = Int.MIN_VALUE
     private var tileZ = Int.MIN_VALUE
     private var litLanding = -1
+    private var litMark = -1
     private var litImpact = -1
     private var spinAngleDeg = 0f
     private var lastFrame = 0
@@ -48,6 +51,7 @@ internal class RaceScene(excerpt: Excerpt) {
     private val neonCyan = unlit(0x30ebff)
     private val neonGold = unlit(0xffcf40)
     private val neonCoral = unlit(0xff422e)
+    private val neonMagenta = unlit(0xf43f97)
 
     // Supercar PBR materials (White-and-Crimson Trackmania Aero Prototype)
     private val pearlBody = pbr(0xf5f8fc, metal = 0.32f, rough = 0.18f)
@@ -204,7 +208,7 @@ internal class RaceScene(excerpt: Excerpt) {
             tiles.add(tile)
         }
 
-        // Landing shockwave pulse bars + Aerial corner-strike burst
+        // Landing shockwave pulse bars + Mark surround shockwave + Aerial corner-strike burst
         val barMesh = MeshResource.createBox(Vector3(1.1f, 0.05f, 0.28f), 0.01f)
         for (side in listOf(-1f, 1f)) {
             landingRing.addChild(ModelEntity(barMesh, neonGold).apply {
@@ -213,6 +217,33 @@ internal class RaceScene(excerpt: Excerpt) {
         }
         landingRing.transform.setScaleVector(Vector3(0.0001f))
         worldSpace.addChild(landingRing)
+
+        // Calibrated Mark surround shockwave ring under/around car (pulses on every Mark!)
+        val markBarMesh = MeshResource.createBox(Vector3(1.55f, 0.07f, 0.22f), 0.01f)
+        for (a in 0 until 6) {
+            val ang = a * (PI.toFloat() / 3f)
+            markRing.addChild(ModelEntity(markBarMesh, neonMagenta).apply {
+                transform.setPosition(Vector3(sin(ang) * 2.8f, 0.22f, cos(ang) * 2.8f))
+                transform.setEulerAngles(EulerAngles(0f, ang * DEG, 0f))
+            })
+        }
+        markRing.transform.setScaleVector(Vector3(0.0001f))
+        worldSpace.addChild(markRing)
+
+        // 3D Surround Audio-Visualizer Halo Bars framing the outer 1.94 x 1.44 m Portal edge in stereo 3D!
+        val vizMesh = MeshResource.createBox(Vector3(0.020f, 0.068f, 0.016f), 0.004f)
+        for (i in 0 until 16) {
+            val theta = (i.toFloat() / 16f) * 2f * PI.toFloat()
+            val rx = 1.00f * cos(theta)
+            val ry = 0.74f * sin(theta)
+            val mat = if (i % 2 == 0) neonMagenta else neonCyan
+            val bar = group("viz_bar_$i")
+            bar.addChild(ModelEntity(vizMesh, mat))
+            bar.transform.setPosition(Vector3(rx, ry, 0.025f))
+            bar.transform.setEulerAngles(EulerAngles(0f, 0f, theta * DEG - 90f))
+            portal.addChild(bar)
+            vizBars.add(bar)
+        }
 
         val sparkMesh = MeshResource.createSphere(0.45f)
         strikeBurst.addChild(ModelEntity(sparkMesh, neonCoral))
@@ -335,22 +366,67 @@ internal class RaceScene(excerpt: Excerpt) {
             wheelSpinners[i].transform.setEulerAngles(EulerAngles(spinAngleDeg, 0f, 0f))
         }
 
-        // Beat-reactive neon pulse across the entire sky circuit!
+        // Beat & Calibrated-Mark reactive neon pulse across the sky circuit + 3D surround visualizer!
         val bIdx = excerpt.beats.binarySearch(frame).let { if (it >= 0) it else (-it - 2).coerceAtLeast(0) }
         val beatElapsed = if (excerpt.beats.isNotEmpty()) {
             ((frame - excerpt.beats[bIdx]).coerceAtLeast(0)).toFloat() / excerpt.sampleRate
         } else 1f
         val beatPulse = exp(-beatElapsed * 9.5f)
-        if (abs(beatPulse - lastNeonPulse) > 0.09f) {
-            lastNeonPulse = beatPulse
-            neonCyan.setBaseColor(Color4(0.14f + 0.25f * beatPulse, 0.82f + 0.18f * beatPulse, 1.0f, 1f))
-            neonGold.setBaseColor(Color4(1.0f, 0.76f + 0.22f * beatPulse, 0.20f + 0.30f * beatPulse, 1f))
-            neonCoral.setBaseColor(Color4(1.0f, 0.22f + 0.26f * beatPulse, 0.16f + 0.20f * beatPulse, 1f))
+
+        val lastMark = excerpt.latestMark(frame)
+        val sinceMark = if (lastMark != null) {
+            ((frame - lastMark.sample).coerceAtLeast(0)).toFloat() / excerpt.sampleRate
+        } else 5f
+        val markBoost = when (lastMark?.tier ?: 1) {
+            3 -> 1.55f
+            2 -> 1.25f
+            else -> 0.95f
+        }
+        val markPulse = if (sinceMark < 0.45f) (exp(-sinceMark * 8.0f) * markBoost).coerceAtMost(1.35f) else 0f
+        val combinedPulse = max(beatPulse, markPulse.coerceAtMost(1f))
+
+        if (abs(combinedPulse - lastNeonPulse) > 0.06f) {
+            lastNeonPulse = combinedPulse
+            neonCyan.setBaseColor(Color4(0.14f + 0.34f * combinedPulse, 0.80f + 0.20f * combinedPulse, 1.0f, 1f))
+            neonGold.setBaseColor(Color4(1.0f, 0.74f + 0.26f * combinedPulse, 0.16f + 0.38f * combinedPulse, 1f))
+            neonCoral.setBaseColor(Color4(1.0f, 0.22f + 0.32f * combinedPulse, 0.16f + 0.24f * combinedPulse, 1f))
+            neonMagenta.setBaseColor(
+                Color4(
+                    0.96f,
+                    (0.22f + 0.56f * markPulse.coerceAtMost(1f)).coerceAtMost(1f),
+                    (0.58f + 0.34f * combinedPulse).coerceAtMost(1f),
+                    1f,
+                )
+            )
         }
 
-        val flameScale = if (pose.grounded) 0.85f + 0.55f * beatPulse else 0.45f
+        // Drive 16 3D surround visualizer bars around the Portal perimeter
+        val env = excerpt.envAt(frame)
+        val tSec = frame.toFloat() / excerpt.sampleRate
+        for (i in vizBars.indices) {
+            val wave = 0.55f + 0.45f * sin(tSec * (7.0f + i * 0.45f) + i * 0.9f)
+            val sy = (0.35f + 1.45f * env * wave + 1.85f * markPulse).coerceIn(0.25f, 3.2f)
+            val sx = 1.0f + 0.55f * markPulse
+            vizBars[i].transform.setScaleVector(Vector3(sx, sy, 1f))
+        }
+
+        val flameScale = if (pose.grounded) 0.85f + 0.65f * combinedPulse else 0.45f + 0.50f * markPulse
         for (t in thrusters) {
             t.transform.setScaleVector(Vector3(1f, 1f, flameScale))
+        }
+
+        // Calibrated Mark surround shockwave around car
+        if (lastMark != null && sinceMark < 0.24f) {
+            if (litMark != lastMark.sample) {
+                markRing.transform.setPosition(Vector3(pose.x, pose.height, pose.z))
+                markRing.transform.setEulerAngles(EulerAngles(0f, -pose.velHeading * DEG, 0f))
+                litMark = lastMark.sample
+            }
+            val expandM = (0.75f + sinceMark * 7.5f) * markBoost
+            markRing.transform.setScaleVector(Vector3(expandM, 1f, expandM))
+        } else if (litMark >= 0) {
+            markRing.transform.setScaleVector(Vector3(0.0001f))
+            litMark = -1
         }
 
         // Landing shockwave flash on Catch Deck

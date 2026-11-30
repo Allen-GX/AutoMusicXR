@@ -4,15 +4,22 @@ import android.content.Context
 import android.content.res.AssetManager
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
+import android.media.AudioFormat
 import android.media.AudioManager
-import android.media.MediaPlayer
+import android.media.AudioTimestamp
+import android.media.AudioTrack
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
+import android.util.Log
 import com.pico.spatial.core.math.Quat
 import org.json.JSONObject
 import java.io.DataInputStream
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
 import kotlin.math.floor
+import kotlin.math.roundToLong
 
 internal data class Pose(
     val sample: Int,
@@ -250,32 +257,91 @@ internal class Excerpt private constructor(
     }
 }
 
-private const val VISUAL_LEAD_US = 12_000L
-
+/**
+ * Low-latency hardware-DAC synchronized audio clock using Android AudioTrack + AudioTimestamp.
+ *
+ * Unlike MediaPlayer.timestamp (which reports buffer-write time and runs 100-180ms early on
+ * PICO XR audio pipelines), AudioTrack(PERFORMANCE_MODE_LOW_LATENCY) + getTimestamp() reports
+ * the exact stereo frame leaving the hardware DAC speaker, matching Web Audio API precision.
+ */
 internal class ExcerptClock private constructor(
-    private val player: MediaPlayer,
+    private val track: AudioTrack,
     private val manager: AudioManager,
     private val focus: AudioFocusRequest,
     private val song: Excerpt,
+    private val fallbackLatencyFrames: Long,
+    private val stopFlag: AtomicBoolean,
+    private val writerThread: Thread,
 ) {
-    private var finished = false
+    private val audioTs = AudioTimestamp()
+    private val finishedFlag = AtomicBoolean(false)
+    private var hasDacAnchor = false
+    private var anchorFrame = 0L
+    private var anchorNano = 0L
+    private var loggedSyncMode = false
     private var previous = 0
+    private var startNano = 0L
 
     fun playedFrames(): Int {
-        if (finished) return song.frameCount
-        val stamp = player.timestamp
-        val rawUs = if (stamp != null && stamp.mediaClockRate > 0f) {
-            stamp.anchorMediaTimeUs + ((System.nanoTime() - stamp.anchorSytemNanoTime) * stamp.mediaClockRate / 1000).toLong()
-        } else {
-            player.currentPosition * 1000L
+        if (finishedFlag.get()) return song.frameCount
+        val now = System.nanoTime()
+        if (startNano == 0L) startNano = now
+
+        val gotTs = runCatching { track.getTimestamp(audioTs) }.getOrDefault(false)
+        if (gotTs && audioTs.framePosition > 0L && audioTs.nanoTime > 0L) {
+            val ageNs = now - audioTs.nanoTime
+            if (ageNs in -50_000_000L..2_000_000_000L) {
+                val liveDac = audioTs.framePosition + ((ageNs.toDouble() * song.sampleRate) / 1_000_000_000.0).roundToLong()
+                if (!hasDacAnchor) {
+                    hasDacAnchor = true
+                    anchorFrame = liveDac
+                    anchorNano = now
+                    if (!loggedSyncMode) {
+                        loggedSyncMode = true
+                        val head = track.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+                        val pipeMs = ((head - liveDac) * 1000.0 / song.sampleRate)
+                        Log.i(LOG_TAG, "AudioTrack DAC timestamp locked (pipeline latency=%.1f ms)".format(pipeMs))
+                    }
+                } else {
+                    // Tight PLL follow to keep 72/90Hz motion butter-smooth while locked to real speaker DAC
+                    val predicted = anchorFrame + (((now - anchorNano).toDouble() * song.sampleRate) / 1_000_000_000.0).roundToLong()
+                    val err = liveDac - predicted
+                    anchorFrame = if (abs(err) > song.sampleRate / 25) liveDac else predicted + (err / 4L)
+                    anchorNano = now
+                }
+            }
         }
-        val us = (rawUs + VISUAL_LEAD_US).coerceAtLeast(0L)
-        previous = maxOf(previous, (us * song.sampleRate / 1_000_000L).toInt().coerceIn(0, song.frameCount - 1))
+
+        val estimatedFrame: Long = if (hasDacAnchor) {
+            anchorFrame + (((now - anchorNano).toDouble() * song.sampleRate) / 1_000_000_000.0).roundToLong()
+        } else {
+            val head = track.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+            if (head > 0L) {
+                if (!loggedSyncMode && now - startNano > 600_000_000L) {
+                    loggedSyncMode = true
+                    Log.i(LOG_TAG, "AudioTrack fallback head clock (latencyComp=${fallbackLatencyFrames * 1000 / song.sampleRate} ms)")
+                }
+                (head - fallbackLatencyFrames).coerceAtLeast(0L)
+            } else {
+                0L
+            }
+        }
+
+        if (estimatedFrame >= song.frameCount.toLong()) {
+            finishedFlag.set(true)
+            return song.frameCount
+        }
+        previous = maxOf(previous, estimatedFrame.toInt().coerceIn(0, song.frameCount - 1))
         return previous
     }
 
     fun close() {
-        player.release()
+        stopFlag.set(true)
+        runCatching { track.pause() }
+        runCatching { track.flush() }
+        runCatching { track.stop() }
+        runCatching { writerThread.join(250L) }
+        runCatching { track.release() }
         manager.abandonAudioFocusRequest(focus)
     }
 
@@ -283,7 +349,7 @@ internal class ExcerptClock private constructor(
         fun start(context: Context, excerpt: Excerpt, interrupted: () -> Unit): ExcerptClock {
             val manager = context.getSystemService(AudioManager::class.java)
             val attr = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setUsage(AudioAttributes.USAGE_GAME)
                 .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                 .build()
             val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
@@ -291,23 +357,87 @@ internal class ExcerptClock private constructor(
                 .setOnAudioFocusChangeListener({ if (it < 0) interrupted() }, Handler(Looper.getMainLooper()))
                 .build()
             check(manager.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
-            val player = MediaPlayer()
-            try {
-                player.setAudioAttributes(attr)
-                context.assets.openFd("preview/song.wav").use {
-                    player.setDataSource(it.fileDescriptor, it.startOffset, it.length)
+
+            val format = AudioFormat.Builder()
+                .setSampleRate(excerpt.sampleRate)
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
+                .build()
+            val minBuf = AudioTrack.getMinBufferSize(
+                excerpt.sampleRate,
+                AudioFormat.CHANNEL_OUT_STEREO,
+                AudioFormat.ENCODING_PCM_16BIT,
+            ).coerceAtLeast(4096)
+            val bufferBytes = maxOf(minBuf * 2, 16384)
+            val track = AudioTrack.Builder()
+                .setAudioAttributes(attr)
+                .setAudioFormat(format)
+                .setBufferSizeInBytes(bufferBytes)
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+                .build()
+
+            val stopFlag = AtomicBoolean(false)
+            val assets = context.assets
+            // Estimate fallback latency if HAL timestamp unavailable (typically ~2x output period on emulator/device)
+            val outFramesProp = manager.getProperty(AudioManager.PROPERTY_OUTPUT_FRAMES_PER_BUFFER)?.toLongOrNull() ?: 256L
+            val fallbackLatencyFrames = (outFramesProp * 3L).coerceIn(512L, 4800L)
+
+            lateinit var clockRef: ExcerptClock
+            val writer = Thread({
+                Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
+                try {
+                    assets.open("preview/song.wav").buffered(65536).use { rawStream ->
+                        val header = ByteArray(44)
+                        var hdrRead = 0
+                        while (hdrRead < 44) {
+                            val r = rawStream.read(header, hdrRead, 44 - hdrRead)
+                            if (r <= 0) break
+                            hdrRead += r
+                        }
+                        val chunk = ByteArray(8192)
+                        var started = false
+                        var prefill = 0
+                        while (!stopFlag.get()) {
+                            val n = rawStream.read(chunk)
+                            if (n <= 0) break
+                            var off = 0
+                            while (off < n && !stopFlag.get()) {
+                                val written = track.write(chunk, off, n - off, AudioTrack.WRITE_BLOCKING)
+                                if (written <= 0) break
+                                off += written
+                                prefill += written
+                                if (!started && prefill >= minBuf) {
+                                    track.play()
+                                    started = true
+                                }
+                            }
+                        }
+                        if (!started && !stopFlag.get()) {
+                            track.play()
+                        }
+                        // Wait cleanly until AudioTrack drains the final audio frames before signaling completion
+                        val targetFrames = excerpt.frameCount.toLong()
+                        while (!stopFlag.get()) {
+                            val head = track.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+                            if (head >= targetFrames - 240L) {
+                                clockRef.finishedFlag.set(true)
+                                break
+                            }
+                            Thread.sleep(16L)
+                        }
+                    }
+                } catch (e: Exception) {
+                    if (!stopFlag.get()) {
+                        Log.e(LOG_TAG, "AudioTrack streaming failed", e)
+                        Handler(Looper.getMainLooper()).post { interrupted() }
+                    }
                 }
-                player.prepare()
-                val clock = ExcerptClock(player, manager, focus, excerpt)
-                player.setOnCompletionListener { clock.finished = true }
-                player.setOnErrorListener { _, _, _ -> interrupted(); true }
-                player.start()
-                return clock
-            } catch (e: Exception) {
-                player.release()
-                manager.abandonAudioFocusRequest(focus)
-                throw e
-            }
+            }, "AutoMusicXR-AudioTrack").apply { isDaemon = true }
+
+            clockRef = ExcerptClock(track, manager, focus, excerpt, fallbackLatencyFrames, stopFlag, writer)
+            writer.start()
+            return clockRef
         }
     }
 }

@@ -150,35 +150,35 @@ def make_sky_sphere_and_texture(folder: Path) -> None:
     above = np.clip(lat / (0.54 * pi), 0.0, 1.0)
     below = np.clip(-lat / (0.46 * pi), 0.0, 1.0)
 
-    zenith_col = np.array([5.0, 8.0, 24.0])
-    mid_sky_col = np.array([18.0, 24.0, 68.0])
-    horizon_col = np.array([86.0, 32.0, 128.0])
-    nadir_col = np.array([7.0, 10.0, 28.0])
+    zenith_col = np.array([2.0, 3.0, 10.0])
+    mid_sky_col = np.array([6.0, 9.0, 26.0])
+    horizon_col = np.array([24.0, 10.0, 44.0])
+    nadir_col = np.array([3.0, 4.0, 12.0])
 
-    t_low = np.clip(above / 0.22, 0.0, 1.0)[:, :, None]
-    t_high = np.clip((above - 0.22) / 0.78, 0.0, 1.0)[:, :, None]
+    t_low = np.clip(above / 0.20, 0.0, 1.0)[:, :, None]
+    t_high = np.clip((above - 0.20) / 0.80, 0.0, 1.0)[:, :, None]
     upper_sky = np.where(
-        (above < 0.22)[:, :, None],
+        (above < 0.20)[:, :, None],
         horizon_col[None, None, :] * (1.0 - t_low**0.65) + mid_sky_col[None, None, :] * (t_low**0.65),
         mid_sky_col[None, None, :] * (1.0 - t_high**0.78) + zenith_col[None, None, :] * (t_high**0.78),
     )
     lower_sky = (
-        horizon_col[None, None, :] * ((1.0 - below[:, :, None]) ** 1.35)
-        + nadir_col[None, None, :] * (1.0 - (1.0 - below[:, :, None]) ** 1.35)
+        horizon_col[None, None, :] * ((1.0 - below[:, :, None]) ** 1.55)
+        + nadir_col[None, None, :] * (1.0 - (1.0 - below[:, :, None]) ** 1.55)
     )
     sky = np.where((lat >= 0)[:, :, None], upper_sky, lower_sky)
 
-    # Subtle electric cyan-magenta horizon atmospheric band
-    h_band = np.exp(-(((yy / height - 0.54) / 0.045) ** 2))[:, :, None]
+    # Razor-thin Beat Saber / Tron electric horizon glow line
+    h_band = np.exp(-(((yy / height - 0.54) / 0.022) ** 2))[:, :, None]
     az = (xx / width) * 2.0 * pi
     cyan_mix = (0.5 + 0.5 * np.sin(az * 2.0))[:, :, None]
-    sky += h_band * (cyan_mix * np.array([22.0, 118.0, 165.0]) + (1.0 - cyan_mix) * np.array([128.0, 26.0, 112.0]))
+    sky += h_band * (cyan_mix * np.array([12.0, 68.0, 110.0]) + (1.0 - cyan_mix) * np.array([82.0, 14.0, 76.0]))
 
-    # Synthwave horizon glow disc (ahead along -Z)
-    sun_x, sun_y = width * 0.50, height * 0.48
-    sun_core = np.exp(-((xx - sun_x) ** 2 + (yy - sun_y) ** 2) / (2.0 * 44.0**2))
-    sun_halo = np.exp(-((xx - sun_x) ** 2 + (yy - sun_y) ** 2) / (2.0 * 170.0**2))
-    sky += sun_halo[:, :, None] * np.array([92.0, 24.0, 86.0]) + sun_core[:, :, None] * np.array([150.0, 72.0, 110.0])
+    # Subtle distant synthwave horizon aura (ahead along -Z)
+    sun_x, sun_y = width * 0.50, height * 0.49
+    sun_core = np.exp(-((xx - sun_x) ** 2 + (yy - sun_y) ** 2) / (2.0 * 32.0**2))
+    sun_halo = np.exp(-((xx - sun_x) ** 2 + (yy - sun_y) ** 2) / (2.0 * 145.0**2))
+    sky += sun_halo[:, :, None] * np.array([44.0, 10.0, 52.0]) + sun_core[:, :, None] * np.array([85.0, 32.0, 76.0])
 
     # Crisp high-altitude cyber starfield
     rng = np.random.default_rng(77)
@@ -261,27 +261,33 @@ def generate_art(folder: Path) -> None:
     make_catch_texture(folder / "catch_beat.jpg", (56, 228, 255), (24, 52, 78))
     make_deflector_texture(folder / "deflector.jpg")
 
-    # Pistol Whip / Beat Saber dark obsidian skyscraper curtain-wall textures with crisp neon floor-lines!
+    # Sleek Tron Legacy / Pistol Whip pitch-obsidian monoliths with razor-thin architectural neon edge strips!
+    # Dark reflective glass catches dynamic stage strobe flashes cleanly without pastel block clutter.
     window_rng = np.random.default_rng(314)
     for name, base, glow in (
-        ("azure", (16, 28, 54), (36, 215, 255)),
-        ("limestone", (26, 20, 48), (242, 64, 168)),
-        ("indigo", (14, 18, 42), (255, 194, 52)),
+        ("azure", (6, 9, 18), (0, 224, 255)),
+        ("limestone", (9, 6, 18), (248, 38, 152)),
+        ("indigo", (7, 8, 16), (138, 92, 255)),
     ):
         facade = Image.new("RGB", (256, 512), base)
         pen = ImageDraw.Draw(facade)
+        # Sleek dark reflective glass curtain-wall grid
+        for x in range(0, 256, 32):
+            pen.rectangle((x, 0, x + 1, 512), fill=(16, 22, 38))
+        for y in range(0, 512, 16):
+            pen.rectangle((0, y, 256, y), fill=(14, 18, 32))
+        # Crisp architectural vertical edge neon lines
+        pen.rectangle((2, 0, 5, 512), fill=glow)
+        pen.rectangle((250, 0, 253, 512), fill=glow)
+        # Sparse thin high-tech horizontal light slits
         for row in range(32):
-            is_neon_band = (row % 8 == 2)
-            for col in range(16):
-                x0, y0 = col * 16, row * 16
-                if is_neon_band:
-                    pen.rectangle((x0 + 1, y0 + 5, x0 + 14, y0 + 9), fill=glow)
-                elif window_rng.random() < 0.24:
-                    lit = tuple(int(base[i] * 0.35 + glow[i] * 0.65) for i in range(3))
-                    pen.rectangle((x0 + 2, y0 + 3, x0 + 13, y0 + 11), fill=lit)
-                else:
-                    dim = tuple(int(c * 1.25) for c in base)
-                    pen.rectangle((x0 + 2, y0 + 3, x0 + 13, y0 + 11), fill=dim)
+            y0 = row * 16
+            if row % 8 == 1:
+                pen.rectangle((8, y0 + 6, 248, y0 + 8), fill=glow)
+            elif window_rng.random() < 0.14:
+                x0 = int(window_rng.integers(1, 7)) * 32
+                dim_glow = tuple(int(base[i] * 0.55 + glow[i] * 0.45) for i in range(3))
+                pen.rectangle((x0 + 4, y0 + 6, x0 + 28, y0 + 9), fill=dim_glow)
         facade.save(folder / f"{name}.jpg", quality=94)
 
     make_sky_sphere_and_texture(folder)

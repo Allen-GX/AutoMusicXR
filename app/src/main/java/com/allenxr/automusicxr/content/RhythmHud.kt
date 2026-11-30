@@ -82,7 +82,7 @@ internal fun RhythmHudCard(
                 2 -> 1.18f
                 else -> 0.90f
             }
-            val markPulse = if (sinceMark < 0.45f) exp(-sinceMark * 7.5f) * tierBoost else 0f
+            val markPulse = if (sinceMark < 0.36f) exp(-sinceMark * 11.5f) * tierBoost else 0f
             val markAlpha = markPulse.coerceIn(0f, 1f)
 
             val fxColor = when (markTier) {
@@ -96,19 +96,27 @@ internal fun RhythmHudCard(
                 else -> Color(0xFFE879F9)
             }
 
-            // Sleek dark obsidian translucent card backdrop + bold beat-reactive neon rim
+            // Deep obsidian translucent card backdrop + sharp Beat Saber strobe flash border on every Mark!
             drawRoundRect(
-                color = Color(0xE0070B18),
+                color = Color(0xE8040712),
                 topLeft = Offset.Zero,
                 size = Size(w, h),
                 cornerRadius = CornerRadius(28f * u, 28f * u),
             )
+            if (markAlpha > 0.08f) {
+                drawRoundRect(
+                    color = fxColor.copy(alpha = 0.24f * markAlpha * markAlpha),
+                    topLeft = Offset.Zero,
+                    size = Size(w, h),
+                    cornerRadius = CornerRadius(28f * u, 28f * u),
+                )
+            }
             drawRoundRect(
-                color = if (markAlpha > 0.12f) fxColor.copy(alpha = 0.48f + 0.50f * markAlpha) else Color(0x6622EEFF),
+                color = if (markAlpha > 0.12f) fxColor.copy(alpha = 0.35f + 0.65f * markAlpha) else Color(0x3822EEFF),
                 topLeft = Offset(3f * u, 3f * u),
                 size = Size(w - 6f * u, h - 6f * u),
                 cornerRadius = CornerRadius(25f * u, 25f * u),
-                style = Stroke(width = (3.0f + 3.8f * markAlpha) * u),
+                style = Stroke(width = (2.2f + 6.5f * markAlpha) * u),
             )
 
             // Layout inside 50%-width x 340dp card (fully proportional to actual high-DPI canvas px):

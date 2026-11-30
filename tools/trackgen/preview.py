@@ -151,6 +151,11 @@ def compile_preview(author: Path, output: Path) -> None:
 
         elif style == "corner_strike" and f_dur >= 1.15 and can_stunt:
             turn_candidates = [plan.target_spin_turns, 1] if plan.target_spin_turns > 1 else [1]
+            clip_delay = (
+                (plan.mid_air_mark_sample - plan.off_sample) / rate
+                if plan.mid_air_mark_sample is not None
+                else 0.22
+            )
             for turns_try in turn_candidates:
                 cand = solve_corner_strike_stunt(
                     i,
@@ -162,6 +167,7 @@ def compile_preview(author: Path, output: Path) -> None:
                     target_turns=turns_try,
                     vocal_accent=prev_vocal,
                     section_kind=plan.section_kind,
+                    clip_delay_sec=clip_delay,
                 )
                 if cand is None:
                     continue
@@ -366,7 +372,7 @@ def compile_preview(author: Path, output: Path) -> None:
                             max(58.0, plan.cruise_speed),
                             0.0,
                             0.0,
-                            min(5.5, max(2.5, level_lip * 0.70)),
+                            min(4.0, max(0.0, level_lip * 0.55)),
                             0.0,
                             vocal_accent=prev_vocal,
                             section_kind=plan.section_kind,

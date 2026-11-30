@@ -2,6 +2,19 @@
 
 接手时先看最近一条记录。每次提交在顶部追加日期、改变的选择、证据、仍未验证的部分和下次最小实验。能影响用户体验或使用方式的结论，同步回 [PRD](PRD.md) 和 [README](../README.md)；数据边界有变化，同时修订[技术方案](ARCHITECTURE.md)。
 
+## 2026-11-30 · v2.1.0 硬件 DAC 零偏移声画同步、3/5 Mark 物理撞击门禁、去橡皮赛车物理与 Three.js 加法辉光频闪舞台
+
+- **四项真机痛点根因与彻底修复**：
+  1. **真机音画不同步根因**：离线互相关实测 `song.wav` 与原曲 MP3 偏移严格为 **0.00 ms**；错位来自 `MediaPlayer.timestamp + 12ms` 上报的是软件缓冲写入位置而非扬声器硬件 DAC 播放位置，在 PICO 音频管线下提前约 `90–160 ms`。`Excerpt.kt` / `HomeVolume.kt` 彻底重写为 **`AudioTrack(PERFORMANCE_MODE_LOW_LATENCY, USAGE_GAME)` + `AudioTimestamp` 硬件 DAC 时钟 + PLL 平滑**，并让 `RhythmHudCard` 直接读取实时 DAC 帧（取消 Compose 1 帧滞后）。模拟器实测日志直接捕获：`AudioTrack DAC timestamp locked (pipeline latency=91.6 ms)`，硬件延迟已自动抵消。
+  2. **去橡皮感赛车物理**：`tools/trackgen/physics.py` 收脆轮胎接触（`solref=".009 .82"`）、赛车绞牙（`66000/4200`）、引入真实四轮轮轴驱动扭矩（`qfrc_applied[axle_dof]`，侧滑回正时自动断扭防打转）、轻下压力（`≤ 1800 N`）、减薄 73% 人工俯仰阻尼，配合 `RaceScene.kt` 紧贴追车视口（`SCALE=0.20, CHASE_CAM_Z=-1.18, PITCH=10.5°`）、实时车速拉伸缩放及落地/撞击镜头震动，彻底摆脱橡皮泥拖曳感。
+  3. **强约束「每 5 个 Mark 至少 3 个触发落地或空中碰撞」**：查出 v2.0.0 仅命中 75/155（83/151 个 5-Mark 滑窗违例）。重写 `planner.py` 滑窗调度并在 `verify.py` 新增硬门禁（所有 151 个连续 5-Mark 窗口必须 `≥ 3` 个物理落地或空中擦板碰撞）；天然 4 拍 Drop 留白前自动预留特技入口，离坡 `+0.13s` 精准在悬空 Mark 处撞击擦板触发 `1.86 圈`双周平转。最终实测 **122/155（78.7%）Mark 物理命中，最低 5-Mark 滑窗 = 3/5（0 违例）**，全曲 **120 岛（61 踩点跳板 / 29 加速台 / 7 侧墙 / 6 S 弯 / 16 接车台）、119 飞跃（61.0% 腾空占比）、3 处空中擦板特技**。
+  4. **真 Three.js / Beat Saber 脉冲灯光与动效**：利用 PICO SDK 6.2.8 原生 `BlendingMode.ADD` + `setDepthWrite(false)` + `setApplyToneMapping(false)` + 实时可变 `DirectionalLightComponent.intensity` / `PointLightComponent`，彻底重构 `art.py`（极暗黑曜石玻璃摩天楼 + 深黑天穹拉满动态范围）与 `RaceScene.kt`：平时压暗（主光 `280`、细暗激光），每个 Mark `0ms` 爆闪（主光 `280 → 5500–8800`、青/洋红双频闪灯交替 `110 → 4500`、车底 `PointLight` 落地爆闪 `420 → 4600`、14 束双层加法辉光激光扩束 `3.5×` 并踩拍切换 4 套舞台阵型、12 道无限推进霓虹菱形穿越环沿隧道扩散波纹、28 道超光速流线、40 颗真实重力 3D 撞击弹道火花 + 窗框边缘爆闪条）。
+- **离线门禁 + 模拟器实拍双源验收证据**。
+  - `python tools/trackgen/verify.py` 全门禁通过：`3-of-5 Mark Rule PASS: 122/155 (78.7%) | min 5-window = 3/5`；`VERIFIED OK: 120 MuJoCo islands | 119 flights | 3 stunts | airtime = 61.0% | susp_span = 26.6 cm | y = [-10.0, 47.9]m | Landing P95 = 14.6 ms | Gravity median = 9.81 m/s² | 0 grounded inversions / 0 reverse / 0 unintended air flips | Wallride counterfactual 6.8° vs 0.00° | CornerStrike counterfactual 1.85 turns vs 0.0000 turns`。
+  - `PICO_Emulator_6_2_1`（`emulator-5554`）实测（`versionCode = 9`, `versionName = "2.1.0-strobe-sync-physics"`）：`pico-cli accessibility project-audit` 0 error；`PxrMetric` 实测 `FrmCpu = 6.70 ms, FrmGpu = 1.33 ms`；日志确认 `AudioTrack DAC timestamp locked (pipeline latency=91.6 ms)`、`Landing 1 → Landing 54 → Playback exited` 零崩溃；实拍 5 张 live 空间截图（`build/evidence/v21-shot-5..9.png`）目视确认极暗黑曜石楼群、真加法辉光交叉激光与无限菱形穿越隧道、连环浮空跳板阶梯、Mark 瞬间强频闪对比度与前景 50% 宽三轨 HUD 无遮挡清晰呈现。
+  - 交付 APK：`build/delivery/AutoMusicXR-v2.1.0-strobe-sync-physics-debug.apk` 与 `C:\VibeCodingXR\卡点音乐飞车-v2.1.0-三五卡点光效版.apk`（SHA-256: `5818DDD7AA77D118D5D34203DF88D022FA7908D5E975CA8059CC176C6FA1B286`）。
+- **仍未验证（待实体 PICO OS 6 头显复测）**。真机实听 `AudioTrack` 硬件 DAC 同步是否与网页版一致、真机 72/90 Hz 下脉冲强闪的眼部舒适度以及 3/5 密集落地节奏体感。
+
 ## 2026-11-30 · v2.0.0 Beat Saber 赛博激光舞台、去吸附物理、Trackmania/GTA5 踩拍飞跃与模拟器实拍调优 HUD
 
 - **四项深度重构**（直击 v1.1.0 体验反馈）：

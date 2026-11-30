@@ -351,10 +351,10 @@ def solve_standard_island(
     length = nom_len
     hw = 4.25 if style == "rhythm" else (4.65 if style != "wallride" else 5.10)
 
-    # Smooth Trackmania launch kickers (up to 16.5 deg) & reliable 42 deg banked wallrides (zero flips!)
+    # Smooth Trackmania launch kickers capped at realistic ~2.8G concave load (prevents nose-up flips on short pads!)
     entry_deg = degrees(pitch)
     max_crest_drop = degrees((0.48 * GRAVITY * (0.28 * length)) / max(850.0, est_speed * est_speed))
-    max_concave_up = max(15.0, degrees((5.4 * GRAVITY * (0.56 * length)) / max(850.0, est_speed * est_speed)))
+    max_concave_up = min(14.5, max(4.5, degrees((2.8 * GRAVITY * (0.56 * length)) / max(850.0, est_speed * est_speed))))
     exit_pitch_deg = float(np.clip(exit_pitch_deg, max(-6.0, entry_deg - max_crest_drop * 1.4), min(16.5, entry_deg + max_concave_up)))
     cruise_pitch_deg = float(
         np.clip(
@@ -366,19 +366,19 @@ def solve_standard_island(
     exit_pitch_deg = float(np.clip(exit_pitch_deg, cruise_pitch_deg - max_crest_drop * 0.5, min(16.5, cruise_pitch_deg + max_concave_up)))
 
     arc_len = 0.64 * length
-    max_lat_g = 0.72 if style == "wallride" else (0.72 if style == "chicane" else 0.68)
+    max_lat_g = 0.50 if style == "wallride" else (0.52 if style == "chicane" else 0.55)
     phys_cap_deg = degrees((max_lat_g * GRAVITY * arc_len) / max(850.0, est_speed * est_speed))
     if style == "chicane":
-        bounded_turn_deg = copysign(min(abs(turn_deg), max(10.0, phys_cap_deg)), turn_deg) if turn_deg != 0 else 0.0
-        amp_rad = abs(radians(bounded_turn_deg)) * 0.36
+        bounded_turn_deg = copysign(min(abs(turn_deg), max(6.0, phys_cap_deg)), turn_deg) if turn_deg != 0 else 0.0
+        amp_rad = abs(radians(bounded_turn_deg)) * 0.34
         peak_curv = (pi * amp_rad) / max(12.0, 0.64 * length)
-        max_bank_deg = min(14.0, degrees(atan2(est_speed * est_speed * peak_curv, GRAVITY)) * 0.88)
+        max_bank_deg = min(12.0, degrees(atan2(est_speed * est_speed * peak_curv, GRAVITY)) * 0.85)
     else:
         bounded_turn_deg = copysign(min(abs(turn_deg), phys_cap_deg), turn_deg) if turn_deg != 0 else 0.0
         if abs(bounded_turn_deg) > 1.0 and arc_len > 4.0:
             curv = (1.28 * abs(radians(bounded_turn_deg))) / arc_len
             ideal_bank_deg = degrees(atan2(est_speed * est_speed * curv, GRAVITY))
-            max_bank_deg = min(24.0 if style == "wallride" else 16.0, ideal_bank_deg * 0.82)
+            max_bank_deg = min(19.0 if style == "wallride" else 15.0, ideal_bank_deg * 0.80)
         else:
             max_bank_deg = 0.0
 
@@ -549,12 +549,13 @@ def solve_corner_strike_stunt(
     vocal_accent: bool = True,
     section_kind: str = "drop",
     prev_boxes: list[ColliderBox] | None = None,
+    clip_delay_sec: float = 0.22,
 ) -> tuple[RoadIsland, CarCheckpoint, list[SampledState], dict] | None:
     """Place an aerial corner-strike deflector plate and verify recoverable N-turn flat spin."""
     origin, yaw, pitch = compute_catch_placement(cp_start) if index > 0 else (np.zeros(3), 0.0, 0.0)
     entry_deg = degrees(pitch)
-    exit_pitch_deg = max(entry_deg + 2.0, exit_pitch_deg)
-    c_deg = float(np.clip(2.5, entry_deg + 0.8, exit_pitch_deg - 0.8))
+    exit_pitch_deg = float(np.clip(exit_pitch_deg, max(4.0, entry_deg + 2.0), min(13.5, entry_deg + 14.0)))
+    c_deg = float(np.clip(2.0, min(entry_deg, exit_pitch_deg), max(entry_deg, exit_pitch_deg)))
     vin = max(42.0, float(np.linalg.norm(cp_start.qvel[:3])))
     length = max(13.0, ground_dur * (0.5 * vin + 0.5 * cruise_speed) - 1.3)
 
@@ -585,8 +586,9 @@ def solve_corner_strike_stunt(
                 if float((sfwd[0] * sg.vel[0] + sfwd[2] * sg.vel[2]) / svh) < 0.72 or float(sg.rot[1, 1]) < 0.74:
                     return None
 
-    # Probe free flight at delay = 0.19s after takeoff to anchor candidate deflector positions
-    _, probe_states, _ = run_sim([], cp_off, 0.19, cruise_speed=cruise_speed, record_stride=2)
+    # Probe free flight right at the target mid-air Mark timestamp (0.14..0.22s after takeoff)!
+    probe_delay = float(np.clip(clip_delay_sec, 0.13, max(0.22, flight_dur - 0.55)))
+    _, probe_states, _ = run_sim([], cp_off, probe_delay, cruise_speed=cruise_speed, record_stride=2)
     st_hit = probe_states[-1]
     car_pos = st_hit.com
     car_vel = st_hit.vel
@@ -666,9 +668,9 @@ def solve_corner_strike_stunt(
             return (score, plate, turns, air_info["firstClip"])
         return None
 
-    # Stage 1: Coarse scan in the proven high-yield flight-plane grazing band
-    yaw_grid = (1.30, -1.30, 1.18, -1.18, 1.38, -1.38, 1.08, -1.08)
-    off_grid = (-1.68, 1.68, -1.56, 1.56, -1.80, 1.80, -1.46, 1.46)
+    # Stage 1: Coarse scan covering crisp grazing 360-deg (1.42..1.52 rad, lat 1.12..1.38) AND 720-deg (1.22..1.38 rad, lat 1.46..1.72)!
+    yaw_grid = (1.46, -1.46, 1.40, -1.40, 1.32, -1.32, 1.22, -1.22, 1.50, -1.50)
+    off_grid = (-1.66, 1.66, -1.50, 1.50, -1.32, 1.32, -1.20, 1.20, -1.12, 1.12)
     seeds: list[tuple[float, float]] = []
 
     for dyaw in yaw_grid:

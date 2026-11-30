@@ -1,6 +1,6 @@
-# AutoMusicXR 技术架构与数据协议（v2.0.0 赛博音游特技版）
+# AutoMusicXR 技术架构与数据协议（v2.1.0 硬件同步 & 频闪脉冲版）
 
-版本 v2.0.0-beatsaber-stunt · 2026-11-30
+版本 v2.1.0-strobe-sync-physics · 2026-11-30
 
 ## 1. 模块边界与端到端流水线
 
@@ -28,7 +28,7 @@ flowchart LR
 | 全程刚体物理引擎 | `tools/trackgen/physics.py`<br/>`tools/trackgen/pieces.py` | **从第 0 帧到曲终全程运行同一个连续的 480 Hz MuJoCo 六自由度四轮独立悬架赛车**（1,060 kg 车体、四根独立滑柱弹簧阻尼 `spring0..3`、自由滚转胶囊轮胎 `axle0..3`、临界阻尼主销回正）。采用正向射击法校准路件弧长、倾角与空中偏心碰撞板（`DeflectorPlate`），严守正载荷单调凹面与向心力曲率上限。 |
 | 模块化网格与云海城市 | `tools/trackgen/scenery.py`<br/>`tools/trackgen/art.py` | 生成全部带精确顶点法线（`vn`）与 UV（`vt`）的 `.obj` 资产：红白双箭头加速板、蓝白高墙弯、金/青双色咬字接坡板、黑红偏心碰撞斜板、Three.js 风格空中律动断环、闭合球面晴空云海穹顶（`panorama.obj` + `daylight.jpg`），以及经 **3D 赛道走廊 SDF 净空剔除** 的摩天楼群与立体云层。编译前自动清空旧残留网格。 |
 | 离线自动验证 | `tools/trackgen/verify.py` | 校验时间轴单调性、四元数模长、100% MuJoCo 求解覆盖、垂直落差、四轮悬架真实行程、车轮接地时差 P95、空中自由落体引力常数、顶点法线完整性、摩天楼与远景底城净空距离，并复跑移除槽壁与移除偏心擦板两组反事实物理对照。 |
-| PICO 原生空间播放 | `Excerpt.kt`<br/>`RaceScene.kt`<br/>`HomeVolume.kt` | 校验 `song.wav` SHA-256，基于 `MediaPlayer.timestamp` + `12 ms` 视觉前瞻补偿驱动 `120 Hz` 姿态采样；对车体四元数执行最短弧 `Quat.slerp`，车与赛道共享统一世界坐标系 `worldSpace`，四轮直接绑定 MuJoCo 导出的真实悬架行程；全场景启用 `PhysicallyBasedMaterial` 接收三向阳光/天光/云层反射光与实时阴影，并在 `DisposableEffect` 中显式销毁实体防止重播内存泄漏。 |
+| PICO 原生空间播放 | `Excerpt.kt`<br/>`RaceScene.kt`<br/>`RhythmHud.kt`<br/>`HomeVolume.kt` | 校验 `song.wav` SHA-256；使用 **`AudioTrack(PERFORMANCE_MODE_LOW_LATENCY)` + `AudioTimestamp` 硬件 DAC 呈像时钟 + PLL 平滑**直驱 `RaceScene` 与 `RhythmHudCard`（彻底消除 `MediaPlayer` ~100ms 缓冲超前与 Compose 1 帧状态延迟）；渲染层启用原生 **`BlendingMode.ADD` + `setDepthWrite(false)` + 动态 `DirectionalLight`/`PointLight` 实时频闪**，实现 14 束双层加法辉光变阵激光、12 道无限推进霓虹菱形穿越环、28 道超光速流线与 40 颗 3D 弹道撞击火花。 |
 
 ## 2. 曲包数据契约（`schemaMajor = 3`）
 

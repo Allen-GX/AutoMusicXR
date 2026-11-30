@@ -88,6 +88,31 @@ def verify(folder: Path, author: Path) -> None:
     stunts = track["stunts"]
     assert len(stunts) >= 3, f"Expected multiple aerial stunts across the song, got {len(stunts)}"
 
+    # 3.5 HARD RHYTHM RULE: Every sliding window of 5 calibrated Marks MUST have >= 3 physical
+    # track landings OR mid-air deflector collisions within +-45 ms!
+    user_marks = track.get("userMarks", [])
+    if len(user_marks) >= 5:
+        mark_anchors = [int(m[3]) for m in user_marks if int(0.6 * rate) <= int(m[3]) <= frame_count - int(0.85 * rate)]
+        phys_events = [int(j[1]) for j in jumps] + [
+            int(s["impactSample"]) for s in stunts if "impactSample" in s
+        ]
+        tol_s = int(0.045 * rate)
+        hit_flags = [any(abs(mk - ev) <= tol_s for ev in phys_events) for mk in mark_anchors]
+        min_5win = 5
+        bad_windows = []
+        for k in range(len(hit_flags) - 4):
+            w_hits = sum(hit_flags[k : k + 5])
+            if w_hits < min_5win:
+                min_5win = w_hits
+            if w_hits < 3:
+                bad_windows.append((k, w_hits, round(mark_anchors[k] / rate, 2)))
+        assert not bad_windows, (
+            f"3-of-5 Mark rule violated in {len(bad_windows)}/{len(hit_flags)-4} windows "
+            f"(min={min_5win}/5, first={bad_windows[:5]})"
+        )
+        hit_total = sum(hit_flags)
+        print(f"3-of-5 Mark Rule PASS: {hit_total}/{len(hit_flags)} ({hit_total/len(hit_flags)*100:.1f}%) Marks physically hit | min 5-window = {min_5win}/5")
+
     # 4. Verify physical tire contact timing & free-flight gravity on non-impact flights
     catch_errors_ms = [abs(isl["firstCatchMs"]) for isl in islands[1:-1]]
     p95_catch_ms = float(np.percentile(catch_errors_ms, 95))

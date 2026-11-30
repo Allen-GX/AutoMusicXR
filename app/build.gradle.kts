@@ -12,8 +12,8 @@ android {
         applicationId = "com.allenxr.automusicxr"
         minSdk = 35
         targetSdk = 35
-        versionCode = 8
-        versionName = "2.0.0-beatsaber-stunt"
+        versionCode = 9
+        versionName = "2.1.0-strobe-sync-physics"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters.add("arm64-v8a") }

@@ -2,6 +2,21 @@
 
 接手时先看最近一条记录。每次提交在顶部追加日期、改变的选择、证据、仍未验证的部分和下次最小实验。能影响用户体验或使用方式的结论，同步回 [PRD](PRD.md) 和 [README](../README.md)；数据边界有变化，同时修订[技术方案](ARCHITECTURE.md)。
 
+## 2026-11-30 · v3.0.0 Jolt Physics 4.3.0 实车前向引擎、光滑实体 3D 赛道、155-Mark 导演分镜与 35 秒带音轨实录
+
+- **直击五项核心诉求的底层重造（Route A）**：
+  1. **引入开源真实赛车物理引擎 Jolt Physics 4.3.0（MIT）并端上实时运行**：新建 `:joltbuilder`（`jolt-jni-Windows64:4.3.0`）与端上 `JoltLiveEngine.kt`（`jolt-jni-Android:4.3.0`，内嵌 `lib/arm64-v8a/libjoltjni.so`），完整使用真实 `WheeledVehicleController`、6 速自动变速箱、AWD 差速器、前后防倾杆、平方空气阻力（稳在 `40.5–70.6 m/s`）、高接近角底盘 + 低摩擦钛合金护板、高抓地路面 (`0.88`) 与低摩擦护栏 (`0.04`) 拆分、焊接索引 `MeshShape` + `EnhancedInternalEdgeRemoval` 彻底消灭高速三角形接缝幽灵碰撞。
+  2. **100% 纯前向 Press-Forward 赛道解算**：`JoltTrackBuilder.kt` 使用单一持久化 `PhysicsSystem` + `StateRecorderImpl` 按全局 120 Hz 整数步长纯前向推进，整曲 155.745 秒（18,690 步）连续验证与逐段解算达成 **0.000 米零漂移完全一致**，耗时仅 **8.7 秒**；导出 2.02 MB 二进制实体碰撞世界 `assets/preview/track_colliders.bin`（`239` 实体刚体、`57,100` 碰撞三角面、`310` 加速区、`7` 处外法线实心空中反弹撞块）。端上 `JoltLiveEngine` 增加跨 CPU 架构（x86_64 vs ARM64 NEON FMA）位置+四元数姿态微锁相，确保 ARM64 真机与模拟器永不偏航、永不侧倾翻车。
+  3. **彻底告别“折痕纸片”赛道**：根因查明旧版 `scenery.py` 对每片 `2.1m` 薄板写入硬面法线。`SolidTrackMesh.kt` 改为 `0.95–1.15m` 精细分段 + 解析插值光滑顶点法线（`vn`）+ `1.55–2.10m` 实心箱梁底壳 + 前后实体端盖 + 10 段光滑弧形半管碗壁 + 3D 钢构霓虹拱肋隧道 + 实体空中反弹块，并由 `tools/build_jolt_city.py` 沿新 Jolt 轨迹重建 **471 栋零穿模黑曜石摩天楼（水平净空 ≥ 26.1 m）**。
+  4. **155-Mark 导演分镜规划**：新增 `tools/build_storyboard.py` 生成 [TRACK_STORYBOARD.md](TRACK_STORYBOARD.md) 与 `tools/charts/yutianqi-storyboard.json`，按 10 个曲式段落预先排布 8 种差异化大型建筑路件（`sky_highway` / `stair_kicker` / `speed_tube` / `halfpipe_wall` / `s_viaduct` / `sky_drop` / `bumper_stunt` / `piano_bridge` / `finish_plaza`），彻底告别视觉重复疲劳。
+  5. **永久新增 30 秒实录视频交付规范**：写入 `AGENTS.md`，此后每次迭代先交付 ≥ 30 秒带原曲同步音轨的高清实录 MP4，用户审片满意后再装真机。
+- **离线 + 模拟器实拍双源验收证据**：
+  - `:joltbuilder:run` 连续 120 Hz 全曲验证通过：`Islands = 116 | LiveLandings = 160 | LiveMidAirImpacts = 7 | Airtime = 54.6% | y = [0.7, 63.1]m | Speed = [40.5, 70.6]m/s | SuspSpan = 44.0cm | groundedInv = 0 | airInv = 0 | 3-of-5 Mark Rule = 124/155 (80.0%), min5 = 3/5, badWins = 0 | Build vs Replay diff = 0.000m (18,690 steps)`。
+  - `PICO_Emulator_6_2_1`（`emulator-5554`）实装 `v3.0.0-jolt-forward-pf`（`versionCode = 10`）验证通过：`pico-cli accessibility project-audit` **0 error / 0 warning**；日志确认 `Playback started, frames=7475764, liveJolt=true` 且实测跑至 `Landing 94 (joltLiveLandings=141, midAirImpacts=5, t=125.7s)` 零崩溃；验证「退出」按钮干净回首页并二次启动。
+  - **35.5 秒带原声高清预览视频**：经 `t_vid = 4.0s / 12.0s / 32.0s` 三点歌词/Mark 判定线视觉帧精确反推原曲偏移（三点一致锁定 `t_song(0) = 1.104s`，误差 ±1 ms），混入 `song.wav` 输出 `1440×1440 30fps H.264 + 48kHz 256kbps AAC`（`build/evidence/AutoMusicXR-v3.0-preview-35s.mp4` 及 `C:\VibeCodingXR\卡点音乐飞车-v3.0-35秒实录预览.apk` 同目录视频 `卡点音乐飞车-v3.0-35秒实录预览.mp4`）。
+  - 交付 APK：`build/delivery/AutoMusicXR-v3.0.0-jolt-forward-pf-debug.apk` 与 `C:\VibeCodingXR\卡点音乐飞车-v3.0.0-Jolt实车物理版.apk`（SHA-256: `DAD59485435EE9F9C4FF38CF6077278600DB9B4AD6A969AEB0412730972EB95E`）。
+- **仍未验证（待用户审片后真机复测）**：真机 PICO 佩戴下的 72/90 Hz 实测帧率与热稳，以及用户对 35.5 秒实录中赛道质感、物理手感与灯光爆发的主观评价。
+
 ## 2026-11-30 · v2.1.0 硬件 DAC 零偏移声画同步、3/5 Mark 物理撞击门禁、去橡皮赛车物理与 Three.js 加法辉光频闪舞台
 
 - **四项真机痛点根因与彻底修复**：

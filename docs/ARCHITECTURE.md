@@ -1,23 +1,19 @@
-# AutoMusicXR 技术架构与数据协议（v2.1.0 硬件同步 & 频闪脉冲版）
+# AutoMusicXR 技术架构与数据协议（v3.0.0 实车 Jolt Physics 前向解算版）
 
-版本 v2.1.0-strobe-sync-physics · 2026-11-30
+版本 v3.0.0-jolt-forward-pf · 2026-11-30
 
 ## 1. 模块边界与端到端流水线
 
-项目采用 **PC 离线音乐结构分析 + 全程 MuJoCo 四轮刚体正向求解烘焙 → 确定性曲包资产 → PICO Spatial SDK 原生全 PBR 播放** 的三段式解耦架构。
+项目采用 **PC 离线音乐结构分析 + 155-Mark 导演分镜编排 + Jolt Physics 4.3.0 单世界纯前向实车解算 → 确定性曲包与二进制 3D 碰撞世界 (`track_colliders.bin`) → PICO Spatial SDK 原生全 PBR + 端上实时 120 Hz Jolt 引擎运行** 的解耦架构。
 
 ```mermaid
 flowchart LR
-    A["本地授权音频 MP3 / WAV"] --> B["① 音乐结构分析 analyze_preview.py"]
-    B --> C["song.wav + music-map.json<br/>128 BPM 强弱拍网格 + 18 个曲式段落"]
-    C --> D["② 人声乐句提取 analyze_vocals.py"]
-    D --> E["vocals.wav + vocal-map.json<br/>UVR 分轨 + 31 组乐句字头重音"]
-    C --> F["③ 全程刚体赛道编译器 trackgen/preview.py"]
+    A["本地授权音频 MP3 / WAV"] --> B["① 音乐与人声卡点分析 + 155-Mark 导演分镜<br/>build_storyboard.py → TRACK_STORYBOARD.md"]
+    B --> C["② Jolt Physics 4.3.0 纯前向赛道编译器<br/>:joltbuilder (Windows64 120Hz 单世界前向解算)"]
+    C --> D["12 套光滑法线实体 3D 赛道 OBJ +<br/>track_colliders.bin (239 实体刚体, 57,100 三角面)"]
+    D --> E["③ SDF 净空黑曜石赛博城市生成<br/>build_jolt_city.py (471 栋摩天楼, 净空 ≥ 26.1m)"]
+    D --> F["④ PICO OS 6 端上实时运行<br/>JoltLiveEngine.kt (libjoltjni.so 120Hz) +<br/>AudioTrack 硬件 DAC 同步 + Three.js 加法辉光舞台"]
     E --> F
-    F --> G["MuJoCo 480Hz 四轮悬架刚体<br/>正向射击法 + 模块化路件网格 + SDF 防穿模环境"]
-    G --> H["assets/preview/ 曲包<br/>track.json (schemaMajor=3) + PBR OBJ/JPG + song.wav"]
-    H --> I["④ PICO Spatial SDK 播放器<br/>四元数 slerp + 真实四轮行程 + 全 PBR 光影"]
-    H --> J["离线物理与防穿模校验 trackgen/verify.py"]
 ```
 
 | 模块 | 入口文件 | 核心职责与输出 |

@@ -30,3 +30,4 @@ dependencyResolutionManagement {
 rootProject.name = "AutoMusicXR"
 
 include(":app")
+include(":joltbuilder")

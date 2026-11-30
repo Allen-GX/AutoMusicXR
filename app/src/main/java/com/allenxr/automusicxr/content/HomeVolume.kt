@@ -32,12 +32,24 @@ fun HomeVolume() {
     val context = LocalContext.current
     var requested by remember { mutableStateOf(false) }
     var excerpt by remember { mutableStateOf<Excerpt?>(null) }
+    var livePhysics by remember { mutableStateOf<JoltLiveEngine?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+
+    DisposableEffect(livePhysics) {
+        val engine = livePhysics
+        onDispose { engine?.close() }
+    }
 
     LaunchedEffect(requested) {
         if (!requested) return@LaunchedEffect
         try {
-            excerpt = withContext(Dispatchers.IO) { Excerpt.load(context.assets) }
+            val (loadedEx, loadedPhys) = withContext(Dispatchers.IO) {
+                val ex = Excerpt.load(context.assets)
+                val phys = JoltLiveEngine.create(context.assets, ex)
+                ex to phys
+            }
+            excerpt = loadedEx
+            livePhysics = loadedPhys
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -49,8 +61,10 @@ fun HomeVolume() {
 
     val loaded = excerpt
     if (requested && loaded != null) {
-        RacePlayback(loaded) { reason ->
+        RacePlayback(loaded, livePhysics) { reason ->
             error = reason
+            livePhysics?.close()
+            livePhysics = null
             excerpt = null
             requested = false
         }
@@ -117,7 +131,7 @@ private fun SongPanel(loading: Boolean, error: String?, onStart: () -> Unit, onC
 }
 
 @Composable
-private fun RacePlayback(excerpt: Excerpt, onStop: (String?) -> Unit) {
+private fun RacePlayback(excerpt: Excerpt, livePhysics: JoltLiveEngine?, onStop: (String?) -> Unit) {
     val context = LocalContext.current
     var scene by remember(excerpt) { mutableStateOf<RaceScene?>(null) }
     var sceneError by remember(excerpt) { mutableStateOf<Exception?>(null) }
@@ -142,20 +156,26 @@ private fun RacePlayback(excerpt: Excerpt, onStop: (String?) -> Unit) {
         var clock: ExcerptClock? = null
         try {
             frameTick = 0
-            ready.draw(excerpt.poseAt(0), 0, excerpt)
+            val engine = livePhysics
+            ready.draw(engine?.poseAtFrame(0) ?: excerpt.poseAt(0), 0, excerpt)
             // Allow native SpatialPack mesh/texture uploads to settle so frame 0 renders complete PBR geometry
-            delay(700L)
+            delay(650L)
             val active = ExcerptClock.start(context, excerpt) { onStop(null) }
             clock = active
             activeClock = active
-            Log.i(LOG_TAG, "Playback started, frames=" + excerpt.frameCount)
+            Log.i(LOG_TAG, "Playback started, frames=" + excerpt.frameCount + ", liveJolt=" + (engine != null))
             var jumpIndex = 0
             while (true) {
                 val frame = withFrameNanos { active.playedFrames() }
-                ready.draw(excerpt.poseAt(frame), frame, excerpt)
+                val pose = engine?.poseAtFrame(frame) ?: excerpt.poseAt(frame)
+                ready.draw(pose, frame, excerpt)
                 frameTick++
                 while (jumpIndex < excerpt.landings.size && frame >= excerpt.landings[jumpIndex]) {
-                    Log.i(LOG_TAG, "Landing " + (jumpIndex + 1) + " at sample " + excerpt.landings[jumpIndex])
+                    Log.i(
+                        LOG_TAG,
+                        "Landing " + (jumpIndex + 1) + " at sample " + excerpt.landings[jumpIndex] +
+                            (engine?.let { " (joltLiveLandings=${it.liveLandings}, midAirImpacts=${it.liveMidAirImpacts})" } ?: "")
+                    )
                     jumpIndex++
                 }
                 if (frame >= excerpt.frameCount) {

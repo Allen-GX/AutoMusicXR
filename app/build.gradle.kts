@@ -12,14 +12,14 @@ android {
         applicationId = "com.allenxr.automusicxr"
         minSdk = 35
         targetSdk = 35
-        versionCode = 9
-        versionName = "2.1.0-strobe-sync-physics"
+        versionCode = 10
+        versionName = "3.0.0-jolt-forward-pf"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters.add("arm64-v8a") }
     }
 
-    androidResources.noCompress += "wav"
+    androidResources.noCompress += listOf("wav", "bin")
 
     buildTypes {
         release {
@@ -44,6 +44,7 @@ android {
 
 dependencies {
     implementation(libs.androidx.core.ktx)
+    implementation("com.github.stephengold:jolt-jni-Android:4.3.0")
     implementation(platform(libs.spatial.bom))
     implementation(libs.spatial.core)
     implementation(libs.spatial.ui.platform)

@@ -287,9 +287,9 @@ internal class ExcerptClock private constructor(
     private var previous = 0
     private var startNano = 0L
 
-    // Real PICO headset OLED compositor pipeline latency (~26ms measured via SPR-FrameLatencyMetrics):
-    // Advancing visual pose & HUD by +20ms aligns eyes & speaker DAC to within ±4ms!
-    private val displayLeadFrames = (song.sampleRate * 20L) / 1000L
+    // Real PICO headset audio-to-visual perception + compositor pipeline offset correction:
+    // Advancing visual pose & HUD by +115ms (+95ms earlier than v3.x) eliminates the ~100ms late-hit feel!
+    private val displayLeadFrames = (song.sampleRate * 115L) / 1000L
 
     fun isPaused(): Boolean = pausedFlag.get()
 
@@ -329,7 +329,7 @@ internal class ExcerptClock private constructor(
                         loggedSyncMode = true
                         val head = track.playbackHeadPosition.toLong() and 0xFFFFFFFFL
                         val pipeMs = ((head - liveDac) * 1000.0 / song.sampleRate)
-                        Log.i(LOG_TAG, "AudioTrack DAC timestamp locked (pipeline latency=%.1f ms, displayLead=+20ms)".format(pipeMs))
+                        Log.i(LOG_TAG, "AudioTrack DAC timestamp locked (pipeline latency=%.1f ms, displayLead=+115ms)".format(pipeMs))
                     }
                 } else {
                     val predicted = anchorFrame + (((now - anchorNano).toDouble() * song.sampleRate) / 1_000_000_000.0).roundToLong()

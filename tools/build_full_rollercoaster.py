@@ -1,21 +1,21 @@
 """
-AutoMusicXR — Full 155.7s Trackmania Rollercoaster + 100% Mark-Every-Beat Generator
-===================================================================================
-Every single one of the 155 calibrated Marks across 《与天齐》 triggers an unmistakable,
-zero-wobble physical & visual state change right at t = mark.t (0.000 ms offset):
+AutoMusicXR — Full 155.7s C1/C2 Smooth Trackmania Rollercoaster + Swept Neon Beat Arches
+=========================================================================================
+Every single one of the 155 calibrated Marks across 《与天齐》 triggers a silky-smooth,
+zero-stutter physical & visual state change right at t = mark.t:
 
-  1. CLIFF_LAUNCH      : Blasts off a flaming orange ramp lip into pure ballistic flight
-  2. AIR_BOUNCE_LAUNCH : Mid-air slam & instant re-launch off a floating neon Sky Kicker Island
-                         (enables thrilling 2x–3x consecutive launches without long ground runs!)
-  3. SKY_WALL_RICOCHET : High-altitude angled Sky Deflector Wall bank-slap turning ±42°–48°
-  4. LAND_SLAM         : Deep 4-wheel suspension SLAM onto a golden chevron catch ribbon
-                         (every standard ground ribbon is tight & punchy: 1 Mark interval ~0.94s!)
-  5. CORKSCREW_180_APEX: Full 180° upside-down flight on the ceiling of an 8.4m solid 360°
-                         steel-and-neon ribbed rollercoaster tunnel!
+  1. CLIFF_LAUNCH      : Smoothly accelerates off a curved booster lip into pure ballistic flight
+  2. CURVED_SKY_KICKER : Tangent-matched 0.30s concave ski-jump scoop suspended in mid-air ->
+                         silky centripetal curve & consecutive re-launch RIGHT at t = mark.t
+                         (ZERO velocity discontinuity, ZERO stutter!)
+  3. CURVED_WALL_RIDE  : Tangent-matched 0.40s sweeping 58°-banked curved sky wall-ride arc
+                         (±32° smooth curve, ZERO Z-shaped 90° snap!)
+  4. LAND_SLAM         : Exact tangent-matched C1 touchdown onto a concave golden catch ribbon
+                         with deep 4-wheel suspension squash -> tight 1-beat banked rollercoaster curve
+  5. CORKSCREW_180_APEX: Full 180° upside-down ceiling flight inside an 8.4m smooth-ring 360° tunnel!
 
-Every single Mark also features a massive glowing 3D Beat Ring Gate right at the impact/launch point.
-Altitude stays gracefully inside y ∈ [20m, 88m] and yaw stays within [-62°, +62°] so the 9km sky
-rollercoaster NEVER self-intersects and maintains a locked 90fps polygon budget on PICO XR.
+All 155 Beat Ring Gates are continuous smooth-normal swept curved neon tube arches with
+an additive beat-pulse inner halo (`gateGlow`) for unmistakable high-contrast daylight pulses.
 """
 from __future__ import annotations
 
@@ -148,83 +148,112 @@ class SmoothObjBank:
         self.quad_flat(side_m, p101, p100, p110, p111)
         self.quad_flat(side_m, p000, p001, p011, p010)
 
-    def add_ring_gate(self, pos, right, up, back, radius: float, neon_mat: str, full_circle: bool = False):
-        """Sleek glowing 3D Trackmania Beat Ring Gate — unmistakable hit frame on every Mark!"""
-        n = 12 if full_circle else 7
-        th_end = 2.0 * math.pi if full_circle else math.pi
-        y_off = 0.0 if full_circle else -0.35
-        for i in range(n):
-            th0 = (i / n) * th_end
-            th1 = ((i + 1) / n) * th_end
-            th_m = 0.5 * (th0 + th1)
-            pa = v_add(v_add(pos, v_mul(right, math.cos(th0) * radius)), v_mul(up, math.sin(th0) * radius + y_off))
-            pb = v_add(v_add(pos, v_mul(right, math.cos(th1) * radius)), v_mul(up, math.sin(th1) * radius + y_off))
-            mid = v_mul(v_add(pa, pb), 0.5)
-            seg_half = v_len(v_sub(pb, pa)) * 0.54
-            rad_dir = v_norm(v_add(v_mul(right, math.cos(th_m)), v_mul(up, math.sin(th_m))))
-            tan_dir = v_norm(v_add(v_mul(right, -math.sin(th_m)), v_mul(up, math.cos(th_m))))
-            self.box_oriented(mid, tan_dir, rad_dir, back, seg_half, 0.36, 0.42, "curbDark", "curbDark", neon_mat)
-            inner_c = v_sub(mid, v_mul(rad_dir, 0.34))
-            self.box_oriented(inner_c, tan_dir, rad_dir, back, seg_half * 0.96, 0.16, 0.24, neon_mat, neon_mat, neon_mat)
+    def add_smooth_arch_tube(
+        self,
+        center,
+        right,
+        up,
+        back,
+        radius: float,
+        neon_mat: str,
+        full_circle: bool = False,
+        add_glow_halo: bool = True,
+    ):
+        """Silky-smooth continuous swept curved neon arch (ZERO chunky segments!).
 
-    def add_sky_kicker_pad(self, pos, yaw: float, launch_pitch: float, neon_mat: str):
-        """Compact floating neon Sky Kicker Island suspended in mid-air for consecutive air-launches!"""
-        r, u, b = frame_from_ypr(yaw, launch_pitch * 0.55, 0.0)
-        fwd = v_mul(b, -1.0)
-        # 5-station curved floating launch springboard (-5.0m .. +5.5m)
-        stations = []
-        for s_off, p_mul, tag in (
-            (-5.2, 0.15, "catchBeat"),
-            (-2.4, 0.45, "boostDeck"),
-            (0.0, 0.85, "boostDeck"),
-            (2.8, 1.10, "boostDeck"),
-            (5.4, 1.25, "boostDeck"),
-        ):
-            p_cur = launch_pitch * p_mul
-            _, u_s, _ = frame_from_ypr(yaw, p_cur, 0.0)
-            y_curve = (s_off * math.sin(p_cur)) - (0.35 if s_off < 0 else 0.0)
-            pt = v_add(v_add(pos, v_mul(fwd, s_off)), v_mul((0.0, 1.0, 0.0), y_curve * 0.45 - 0.12))
-            stations.append((pt, yaw, p_cur, 0.0, tag))
-        build_track_ribbon(self, stations, half_width=4.35, is_corkscrew=False, is_banked_bowl=False, add_start_cap=True, add_end_cap=True)
-        # Glowing neon thruster ring underneath the floating pad so it reads as an unmistakable aerial island!
-        p_under = v_sub(pos, v_mul(u, 1.55))
-        self.box_oriented(p_under, r, u, b, 3.6, 0.22, 3.6, neon_mat, neon_mat, "curbDark")
-
-    def add_sky_deflector_wall(self, pos, yaw_in: float, yaw_out: float, pitch_mid: float, turn_sign: float):
-        """Massive angled Trackmania Sky Wall-Ride Bank on the OUTSIDE of the turn — ZERO camera occlusion!
-        turn_sign > 0 means turning RIGHT (+yaw), so the wall stands cleanly on the LEFT (-right),
-        leaning outward (+22° top away from centerline) so the glowing deflector face opens toward the car & camera!
+        20 smooth radial slices for 180° arches (26 for 360° rings) with continuous smooth vertex
+        normals, sleek dark aero outer shell, vibrant inner neon core, and an additive `gateGlow`
+        pulse halo ribbon that flares unmistakably on every Mark beat!
         """
-        yaw_avg = 0.5 * (yaw_in + yaw_out)
-        # Lean outward so top opens wide (like a banked stadium wall-ride) — never overhangs the car or camera!
-        wall_roll = turn_sign * math.radians(22.0)
-        r, u, b = frame_from_ypr(yaw_avg, pitch_mid * 0.4, wall_roll)
-        r_flat, u_flat, b_flat = frame_from_ypr(yaw_avg, 0.0, 0.0)
-        # Position wall 3.95m to the outside of the turn and shifted 3.5m forward (-b_flat) so it never blocks behind car!
-        wall_center = v_add(v_add(v_add(pos, v_mul(r_flat, -turn_sign * 3.95)), v_mul(u_flat, 1.35)), v_mul(b_flat, -3.5))
+        n_arc = 26 if full_circle else 20
+        th_start = 0.0 if full_circle else -0.08
+        th_end = (2.0 * math.pi) if full_circle else (math.pi + 0.08)
+        y_off = 0.0 if full_circle else -0.25
 
-        hl = 7.2
-        hh = 3.0
-        ht = 0.45
-        face_off = turn_sign * ht
+        # Sleek aerodynamic cross-section around the arch spine:
+        # (radial_offset, z_offset, material_of_band_to_next)
+        # 5-point continuous loop -> outer carbon shell + bright inner neon core!
+        r_out = 0.34
+        r_in = -0.26
+        z_half = 0.30
+        profile = [
+            (r_out, 0.0, "curbDark"),          # 0: outer apex
+            (0.05, z_half, neon_mat),          # 1: front beveled shoulder -> inner neon
+            (r_in, 0.12, neon_mat),            # 2: inner front neon
+            (r_in, -0.12, neon_mat),           # 3: inner rear neon
+            (0.05, -z_half, "curbDark"),       # 4: rear beveled shoulder -> outer shell
+        ]
+        n_p = len(profile)
 
-        def pt(sr, su, sb):
-            return v_add(v_add(v_add(wall_center, v_mul(r, sr)), v_mul(u, su)), v_mul(b, sb))
+        rings_p = []
+        rings_n = []
+        glow_rings = []
+        for i in range(n_arc + 1):
+            frac = i / n_arc
+            th = th_start + frac * (th_end - th_start)
+            ct, st = math.cos(th), math.sin(th)
+            rad_d = v_norm(v_add(v_mul(right, ct), v_mul(up, st)))
+            spine = v_add(v_add(center, v_mul(right, ct * radius)), v_mul(up, st * radius + y_off))
 
-        f00 = pt(face_off, -hh, hl)
-        f10 = pt(face_off, -hh, -hl)
-        f11 = pt(face_off, hh, -hl)
-        f01 = pt(face_off, hh, hl)
-        if turn_sign > 0:
-            self.quad_flat("deflectorFace", f00, f10, f11, f01, 0.0, 0.0, 2.0, 1.0)
-        else:
-            self.quad_flat("deflectorFace", f10, f00, f01, f11, 0.0, 0.0, 2.0, 1.0)
+            rp = []
+            rn = []
+            for ro, zo, _ in profile:
+                pt = v_add(v_add(spine, v_mul(rad_d, ro)), v_mul(back, zo))
+                # Smooth outward radial+z normal
+                nm = v_norm(v_add(v_mul(rad_d, ro * 1.4), v_mul(back, zo * 1.2)))
+                rp.append(pt)
+                rn.append(nm)
+            rings_p.append(rp)
+            rings_n.append(rn)
 
-        self.box_oriented(v_sub(wall_center, v_mul(r, turn_sign * 0.25)), r, u, b, ht, hh * 0.96, hl * 0.98, "curbDark", "underHull", "curbDark")
-        self.box_oriented(pt(face_off * 1.15, hh + 0.22, 0.0), r, u, b, 0.34, 0.26, hl + 0.4, "neonGold", "neonGold", "neonGold")
-        self.box_oriented(pt(face_off * 1.15, -hh - 0.22, 0.0), r, u, b, 0.34, 0.26, hl + 0.4, "neonCoral", "neonCoral", "neonCoral")
-        for sb in (-hl, 0.0, hl):
-            self.box_oriented(pt(face_off * 1.15, 0.0, sb), r, u, b, 0.32, hh + 0.45, 0.36, "neonCyan", "neonCyan", "neonCyan")
+            if add_glow_halo:
+                # Wide inner glowing halo curtain that flares brightly on Mark pulse!
+                g_outer = v_add(spine, v_mul(rad_d, r_in + 0.04))
+                g_inner = v_add(spine, v_mul(rad_d, r_in - 0.58))
+                glow_rings.append((g_outer, g_inner, back))
+
+        for i in range(n_arc):
+            p0, n0 = rings_p[i], rings_n[i]
+            p1, n1 = rings_p[i + 1], rings_n[i + 1]
+            for j in range(n_p):
+                jn = (j + 1) % n_p
+                mat = profile[j][2]
+                self.quad_smooth(mat, p0[j], p0[jn], p1[jn], p1[j], n0[j], n0[jn], n1[jn], n1[j])
+
+            if add_glow_halo:
+                go0, gi0, gb0 = glow_rings[i]
+                go1, gi1, gb1 = glow_rings[i + 1]
+                # Double-sided thin additive light halo ribbon facing oncoming driver
+                self.quad_smooth("gateGlow", go0, gi0, gi1, go1, gb0, gb0, gb1, gb1)
+
+    def add_smooth_corkscrew_ring(self, center, right, up, back, radius: float, ring_mat: str):
+        """Continuous 20-segment smooth circular hyperloop ring around the 360° corkscrew tunnel."""
+        n_arc = 20
+        profile = [
+            (0.24, 0.0, "curbDark"),
+            (0.0, 0.22, ring_mat),
+            (-0.22, 0.0, ring_mat),
+            (0.0, -0.22, "curbDark"),
+        ]
+        n_p = len(profile)
+        rings_p, rings_n = [], []
+        for i in range(n_arc + 1):
+            th = (i / n_arc) * 2.0 * math.pi
+            ct, st = math.cos(th), math.sin(th)
+            rad_d = v_norm(v_add(v_mul(right, ct), v_mul(up, st)))
+            spine = v_add(v_add(center, v_mul(right, ct * radius)), v_mul(up, st * radius))
+            rp, rn = [], []
+            for ro, zo, _ in profile:
+                rp.append(v_add(v_add(spine, v_mul(rad_d, ro)), v_mul(back, zo)))
+                rn.append(v_norm(v_add(v_mul(rad_d, ro), v_mul(back, zo))))
+            rings_p.append(rp)
+            rings_n.append(rn)
+        for i in range(n_arc):
+            p0, n0 = rings_p[i], rings_n[i]
+            p1, n1 = rings_p[i + 1], rings_n[i + 1]
+            for j in range(n_p):
+                jn = (j + 1) % n_p
+                self.quad_smooth(profile[j][2], p0[j], p0[jn], p1[jn], p1[j], n0[j], n0[jn], n1[jn], n1[j])
 
     def save(self, folder: Path) -> list[str]:
         written = []
@@ -300,10 +329,9 @@ def build_track_ribbon(
     n = len(stations)
     if n < 2:
         return
-    # Lean 90fps cross-section: 6 arcs on corkscrew/bowl, 4 arcs on standard short ribbons
     n_arc = 6 if (is_banked_bowl or is_corkscrew) else 4
-    wall_rise = 1.50 if is_banked_bowl else 0.90
-    shell_thick = 1.10
+    wall_rise = 1.48 if is_banked_bowl else 0.88
+    shell_thick = 1.05
     s_accum = 0.0
 
     frames = []
@@ -322,7 +350,10 @@ def build_track_ribbon(
         s_accum += ds
 
         deck_mat = tag0
-        neon_mat = "neonGold" if tag0 == "catchVocal" else ("neonCoral" if tag0 == "boostDeck" else "neonCyan")
+        neon_mat = (
+            "neonGold" if tag0 == "catchVocal"
+            else ("neonCoral" if tag0 in ("boostDeck", "deflectorFace") else "neonCyan")
+        )
 
         def arc_pt_nrm(p, r, u, idx):
             t = (idx / n_arc) * 2.0 - 1.0
@@ -344,7 +375,6 @@ def build_track_ribbon(
             mat = deck_mat if (1 <= j <= n_arc - 2) else ("wallBlue" if ((k + j) % 2 == 0) else "wallPearl")
             uA, uB = j / n_arc, (j + 1) / n_arc
             bank.quad_smooth(mat, a0, c0, c1, a1, na0, nc0, nc1, na1, uA, v0, uB, v1)
-            # Merged solid underside hull (every 2 cross-segments)
             if j % 2 == 0 and j + 2 <= n_arc:
                 d0, nd0 = arc_pt_nrm(p0, r0, u0, j + 2)
                 d1, nd1 = arc_pt_nrm(p1, r1, u1, j + 2)
@@ -354,7 +384,7 @@ def build_track_ribbon(
                 oa1 = v_sub(a1, v_mul(na1, shell_thick))
                 bank.quad_smooth("underHull", od0, oa0, oa1, od1, v_mul(nd0, -1.0), v_mul(na0, -1.0), v_mul(na1, -1.0), v_mul(nd1, -1.0))
 
-        # Glowing neon trim strips along upper rims
+        # Sleek continuous neon edge rails
         l0, nl0 = arc_pt_nrm(p0, r0, u0, 0)
         l1, nl1 = arc_pt_nrm(p1, r1, u1, 0)
         rg0, nrg0 = arc_pt_nrm(p0, r0, u0, n_arc)
@@ -362,28 +392,16 @@ def build_track_ribbon(
         bank.quad_flat(neon_mat, l0, v_add(l0, v_mul(nl0, 0.28)), v_add(l1, v_mul(nl1, 0.28)), l1)
         bank.quad_flat(neon_mat, v_add(rg0, v_mul(nrg0, 0.28)), rg0, rg1, v_add(rg1, v_mul(nrg1, 0.28)))
 
-        # Full 360° neon-and-steel tunnel ribs wrapping the Corkscrew every 4 stations!
-        if is_corkscrew and (k % 4 == 1) and (1 <= k <= n - 2):
-            rib_r = half_width + 1.15
-            n_rib = 10
+        # Smooth circular hyperloop rings around 360° corkscrew every 6 stations!
+        if is_corkscrew and (k % 6 == 2) and (2 <= k <= n - 3):
             center_c = v_add(p0, v_mul(u0, 4.2))
-            for a_i in range(n_rib):
-                th0 = (a_i / n_rib) * 2.0 * math.pi
-                th1 = ((a_i + 1) / n_rib) * 2.0 * math.pi
-                th_m = 0.5 * (th0 + th1)
-                pa = v_add(v_add(center_c, v_mul(r0, math.cos(th0) * rib_r)), v_mul(u0, math.sin(th0) * rib_r))
-                pb = v_add(v_add(center_c, v_mul(r0, math.cos(th1) * rib_r)), v_mul(u0, math.sin(th1) * rib_r))
-                mid = v_mul(v_add(pa, pb), 0.5)
-                seg_h = v_len(v_sub(pb, pa)) * 0.54
-                rad_d = v_norm(v_add(v_mul(r0, math.cos(th_m)), v_mul(u0, math.sin(th_m))))
-                tan_d = v_norm(v_add(v_mul(r0, -math.sin(th_m)), v_mul(u0, math.cos(th_m))))
-                rmat = "wallPearl" if (a_i % 2 == 0) else ("neonGold" if (k % 8 == 1) else "neonCyan")
-                bank.box_oriented(mid, tan_d, rad_d, b0, seg_h, 0.24, 0.34, rmat, "curbDark", rmat)
+            rmat = "neonGold" if (k % 12 == 2) else "neonCyan"
+            bank.add_smooth_corkscrew_ring(center_c, r0, u0, b0, radius=half_width + 1.12, ring_mat=rmat)
 
     for do_cap, idx, col in ((add_start_cap, 0, "neonCyan"), (add_end_cap, -1, "neonCoral")):
         if do_cap:
             pe, re, ue, be, _ = frames[idx]
-            bank.box_oriented(v_sub(pe, v_mul(ue, shell_thick * 0.55)), re, ue, be, half_width + 0.45, shell_thick * 0.48, 0.30, col, "curbDark", "underHull")
+            bank.box_oriented(v_sub(pe, v_mul(ue, shell_thick * 0.55)), re, ue, be, half_width + 0.42, shell_thick * 0.45, 0.28, col, "curbDark", "underHull")
 
 
 # ---------------------------------------------------------------------------
@@ -395,25 +413,23 @@ def plan_mark_events(m_t: list[float], m_tier: list[int]) -> list[str]:
     n = len(m_t)
     events = [""] * n
 
-    # Hand-crafted iconic opening 12 Marks (0s..15s) showcasing ALL 5 stunt types immediately!
     opening = [
         "CLIFF_LAUNCH",       # M#00 1.187s 重·命 : Instant opening cliff launch!
-        "AIR_BOUNCE_LAUNCH",  # M#01 2.144s 齐    : Consecutive 2nd launch off floating Sky Kicker Pad!
-        "SKY_WALL_RICOCHET",  # M#02 3.112s 重    : Giant angled Sky Wall slap (+44° turn) -> 1.92s Mega-Drop!
-        "LAND_SLAM",          # M#03 5.030s 重·破 : Massive 4-wheel SLAM into 360° Corkscrew entrance!
-        "CORKSCREW_180_APEX", # M#04 5.990s 了    : 180° FULL UPSIDE-DOWN inside neon steel tube!
+        "AIR_BOUNCE_LAUNCH",  # M#01 2.144s 齐    : Silky curved Sky Kicker Island -> consecutive 2nd launch!
+        "SKY_WALL_RICOCHET",  # M#02 3.112s 重    : Silky curved 58° banked Sky Wall-Ride arc -> 1.92s Mega-Drop!
+        "LAND_SLAM",          # M#03 5.030s 重·破 : Tangent-matched 4-wheel SLAM into 360° Corkscrew!
+        "CORKSCREW_180_APEX", # M#04 5.990s 了    : 180° FULL UPSIDE-DOWN inside smooth hyperloop tunnel!
         "CLIFF_LAUNCH",       # M#05 6.945s 重    : Upright exit launch into 1.92s Mega-Drop #2!
-        "LAND_SLAM",          # M#06 8.867s 重·命 : SLAM onto short 0.97s high-banked left curve!
+        "LAND_SLAM",          # M#06 8.867s 重·命 : SLAM onto tight 0.97s high-banked left curve!
         "CLIFF_LAUNCH",       # M#07 9.840s 指    : Launch right off the banked curve across 1.90s canyon!
-        "AIR_BOUNCE_LAUNCH",  # M#08 11.743s 拍   : Mid-air Sky Kicker Pad bounce-launch!
+        "AIR_BOUNCE_LAUNCH",  # M#08 11.743s 拍   : Silky curved Sky Kicker Island consecutive launch!
         "LAND_SLAM",          # M#09 12.707s 重·千: SLAM onto tight 0.97s banked curve!
         "CLIFF_LAUNCH",       # M#10 13.682s 拍   : Launch into sky!
-        "SKY_WALL_RICOCHET",  # M#11 14.625s 重   : Giant angled Sky Wall snap turn!
+        "SKY_WALL_RICOCHET",  # M#11 14.625s 重   : Curved banked Sky Wall-Ride sweeping left!
     ]
     for i in range(min(len(opening), n)):
         events[i] = opening[i]
 
-    # State after M#11 (SKY_WALL_RICOCHET -> currently airborne with air_chain = 2)
     grounded = False
     air_chain = 2
     since_cork = 7
@@ -424,14 +440,12 @@ def plan_mark_events(m_t: list[float], m_tier: list[int]) -> list[str]:
         dt_next = (m_t[i + 1] - m_t[i]) if (i + 1 < n) else 1.85
         tier = m_tier[i]
 
-        # Final mark always finishes cleanly on track (or crisp victory launch -> boulevard)
         if i == n - 1:
             events[i] = "LAND_SLAM" if not grounded else "CLIFF_LAUNCH"
             grounded = (events[i] == "LAND_SLAM")
             continue
 
         if grounded:
-            # Check if we just landed at i-1 and this is a prime 360° Corkscrew showcase slot!
             can_cork = (
                 events[i - 1] == "LAND_SLAM"
                 and since_cork >= 11
@@ -445,15 +459,12 @@ def plan_mark_events(m_t: list[float], m_tier: list[int]) -> list[str]:
                 since_cork = 0
                 phrase_idx += 1
             else:
-                # Tight, punchy 1-interval ground ribbon -> ALWAYS launch on the very next Mark!
                 events[i] = "CLIFF_LAUNCH"
                 grounded = False
                 air_chain = 1
                 since_cork += 1
         else:
-            # Currently AIRBORNE arriving at Mark i!
             since_cork += 1
-            # Rapid 0.40s double-hit -> instant double Sky Kicker hop-hop!
             if dt_next < 0.60 or dt_prev < 0.60:
                 if air_chain < 3:
                     events[i] = "AIR_BOUNCE_LAUNCH"
@@ -464,7 +475,6 @@ def plan_mark_events(m_t: list[float], m_tier: list[int]) -> list[str]:
                     air_chain = 0
                 continue
 
-            # Long canyon ahead (> 1.65s): if air_chain == 1, chain an epic bounce/wall right into the Mega-Drop!
             if dt_next > 1.65:
                 if air_chain == 1:
                     events[i] = "SKY_WALL_RICOCHET" if (phrase_idx % 2 == 0) else "AIR_BOUNCE_LAUNCH"
@@ -476,17 +486,12 @@ def plan_mark_events(m_t: list[float], m_tier: list[int]) -> list[str]:
                     air_chain = 0
                 continue
 
-            # Rotating multi-air phrasing so rhythm feels fast, punchy, and unpredictable!
-            # Cycle targets: [2-air bounce, 3-air bounce+wall, 1-air quick slam, 2-air wall, 3-air wall+wall, 2-air bounce]
             pattern = phrase_idx % 6
             if air_chain == 1:
                 if pattern in (0, 5):
                     events[i] = "AIR_BOUNCE_LAUNCH"
                     air_chain = 2
-                elif pattern in (1, 3):
-                    events[i] = "SKY_WALL_RICOCHET"
-                    air_chain = 2
-                elif pattern == 4:
+                elif pattern in (1, 3, 4):
                     events[i] = "SKY_WALL_RICOCHET"
                     air_chain = 2
                 else:
@@ -495,7 +500,6 @@ def plan_mark_events(m_t: list[float], m_tier: list[int]) -> list[str]:
                     air_chain = 0
                     phrase_idx += 1
             elif air_chain == 2:
-                # Allow thrilling 3-in-a-row air stunts on patterns 1 & 4 (or high-tier drops)!
                 if pattern == 1:
                     events[i] = "AIR_BOUNCE_LAUNCH"
                     air_chain = 3
@@ -517,38 +521,34 @@ def plan_mark_events(m_t: list[float], m_tier: list[int]) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
-# Full 155.7s Trajectory & Geometry Simulation
+# Full 155.7s C1/C2 Smooth Trajectory & Geometry Simulation
 # ---------------------------------------------------------------------------
 
 def solve_ballistic_vy0(y0: float, y_target: float, dt_f: float, speed_h: float) -> tuple[float, float]:
-    """Return (vy0, launch_pitch) for exact ballistic gravity landing at y_target after dt_f seconds."""
     vy0 = (y_target - y0 + 0.5 * G * dt_f * dt_f) / max(0.20, dt_f)
     pitch = math.atan2(vy0, max(20.0, speed_h))
-    pitch = max(math.radians(-8.0), min(math.radians(24.0), pitch))
+    pitch = max(math.radians(-7.0), min(math.radians(22.0), pitch))
     vy0 = math.tan(pitch) * speed_h
     return vy0, pitch
 
 
 def pick_target_altitude(y_cur: float, dt_f: float, tier: int, idx: int) -> float:
-    """Keep the 9km sky rollercoaster gracefully between y=22m and y=86m with big dramatic drops!"""
     if y_cur > 68.0:
-        return max(26.0, y_cur - min(15.0, 6.5 * dt_f + 3.0))
+        return max(26.0, y_cur - min(14.5, 6.2 * dt_f + 3.0))
     if y_cur < 32.0:
-        return min(62.0, y_cur + (12.0 if dt_f > 0.8 else 6.0))
-    # Mid-band: dramatic dives on heavy Tier 2/3 & long canyons, soaring climbs on lighter bounces!
+        return min(62.0, y_cur + (11.5 if dt_f > 0.8 else 5.5))
     if dt_f > 1.55:
-        return max(24.0, y_cur - 13.5)
+        return max(24.0, y_cur - 13.0)
     if tier >= 2 and (idx % 3 != 0):
-        return max(25.0, y_cur - 6.5)
-    return min(76.0, y_cur + (7.5 if (idx % 2 == 0) else -4.5))
+        return max(25.0, y_cur - 6.0)
+    return min(75.0, y_cur + (7.0 if (idx % 2 == 0) else -4.0))
 
 
 def pick_turn_dir(yaw_cur: float, idx: int) -> float:
-    """Keep track corridor within [-58°, +58°] so -Z advances monotonically (ZERO self-intersection!)."""
     deg = math.degrees(yaw_cur)
-    if deg > 26.0:
+    if deg > 24.0:
         return -1.0
-    if deg < -26.0:
+    if deg < -24.0:
         return 1.0
     return 1.0 if (idx % 2 == 0) else -1.0
 
@@ -568,26 +568,16 @@ def main() -> None:
 
     events = plan_mark_events(m_t, m_tier)
     counts = {ev: events.count(ev) for ev in sorted(set(events))}
-    print(f"Planned {n_marks} Marks (100% physical events!): {counts}")
-    print("First 16 Marks choreography:")
-    for k in range(min(16, n_marks)):
-        print(f"  M#{k:03d} t={m_t[k]:6.3f}s tier={m_tier[k]} lbl={m_lbl[k]:5s} -> {events[k]}")
+    print(f"Planned {n_marks} Marks (100% C1/C2 smooth physical events!): {counts}")
 
-    # Build exact piecewise segment schedule across [0 .. duration]
-    # Each interval is either:
-    #   - GROUND_RIBBON : t0..t1 (standard short banked curve/dive/climb OR 2-mark 360° corkscrew)
-    #   - BALLISTIC_ARC : t0..t1 (pure g = -9.81 m/s² sky flight between launches/bounces/walls/landings!)
     bank = SmoothObjBank()
     ribbons: list[tuple[list, bool, bool]] = []
     gate_specs: list[tuple[tuple[float, float, float], float, float, float, str, bool]] = []
-    kicker_specs: list[tuple[tuple[float, float, float], float, float, str]] = []
-    wall_specs: list[tuple[tuple[float, float, float], float, float, float, float]] = []
 
     jumps_list: list[list[int]] = []
     live_landings: list[int] = []
-    stunts_list: list[list[int]] = []
+    stunts_list: list[dict] = []
 
-    # Step-by-step exact continuous simulation at 120 Hz, exported at 60 Hz (plus exact event frames!)
     R_CORK = 4.2
     pos = (0.0, 58.0, 0.0)
     yaw = 0.0
@@ -600,15 +590,9 @@ def main() -> None:
     susp_z = 0.0
     susp_vz = 0.0
 
-    # Active interval descriptors
-    # Build ordered list of macro-intervals from mark events!
-    intervals = []
-    # Interval 0: opening crest plunge 0.000 -> m_t[0] (ends in M#00 CLIFF_LAUNCH)
-    intervals.append({
-        "kind": "GROUND_OPEN",
-        "t0": 0.0, "t1": m_t[0], "m0": -1, "m1": 0,
-    })
-
+    # Compile macro-intervals where AIR_BOUNCE_LAUNCH & SKY_WALL_RICOCHET include their
+    # C1-continuous curved ski-jump / curved banked wall-ride transition pads BEFORE ballistic flight!
+    intervals = [{"kind": "GROUND_OPEN", "t0": 0.0, "t1": m_t[0], "m0": -1, "m1": 0}]
     i = 0
     while i < n_marks:
         ev = events[i]
@@ -624,7 +608,6 @@ def main() -> None:
             })
             i += 1
         elif ev == "LAND_SLAM":
-            # Check if next mark is CORKSCREW_180_APEX (2-mark corkscrew ribbon!)
             if (i + 2 < n_marks) and (events[i + 1] == "CORKSCREW_180_APEX"):
                 intervals.append({
                     "kind": "GROUND_CORKSCREW",
@@ -640,18 +623,16 @@ def main() -> None:
                 })
                 i += 1
         else:
-            # Should never hit standalone CORKSCREW_180_APEX (consumed by LAND_SLAM above)
             i += 1
-
-    print(f"Compiled {len(intervals)} continuous macro-intervals across {duration:.2f}s.")
 
     poses_rows = []
     cur_air_start_sample = None
     cork_count = 0
+    kicker_count = 0
+    wall_count = 0
 
     def emit_pose(t_now: float, p, y, pi, ro, v_vec, is_grounded: bool, s_val: float, force_emit: bool = False):
         nonlocal unwrapped_heading, last_raw_heading
-        # Exact +atan2(vx, -vz) matching RaceScene.kt chase camera heading!
         raw_h = math.atan2(v_vec[0], -v_vec[2]) if math.hypot(v_vec[0], v_vec[2]) > 0.5 else y
         dh = wrap_pi(raw_h - last_raw_heading)
         unwrapped_heading += dh
@@ -659,11 +640,9 @@ def main() -> None:
 
         r_c, u_c, b_c = frame_from_ypr(y, pi, ro)
         qx, qy, qz, qw = quat_from_basis(r_c, u_c, b_c)
-        # Plant all 4 tires cleanly on the asphalt surface (wheel bottoms sit at local y = 0!)
         cp = v_add(p, v_mul(u_c, max(-0.22, s_val * 0.55))) if is_grounded else p
         samp = min(frames, int(round(t_now * rate)))
 
-        # Emit at 60 Hz (every 2nd 120 Hz step) OR forced on exact Mark/event transitions!
         if force_emit or (len(poses_rows) == 0) or (samp - poses_rows[-1][0] >= int(rate / 60) - 2):
             if poses_rows and samp <= poses_rows[-1][0]:
                 return
@@ -676,7 +655,6 @@ def main() -> None:
                 1 if is_grounded else 0,
             ])
 
-    # Simulate every macro-interval sequentially with exact C0 position continuity!
     for iv_idx, iv in enumerate(intervals):
         kind = iv["kind"]
         t0 = iv["t0"]
@@ -685,9 +663,8 @@ def main() -> None:
         n_steps = max(2, int(round(dur / DT)))
 
         if kind == "GROUND_OPEN":
-            # Opening crest plunge 0.000 -> 1.187s ending at M#00 CLIFF_LAUNCH!
             cur_ribbon = []
-            r_i, u_i, b_i = frame_from_ypr(0.0, math.radians(-5.0), 0.0)
+            _, _, b_i = frame_from_ypr(0.0, math.radians(-5.0), 0.0)
             f_i = v_mul(b_i, -1.0)
             for back_m in (16.0, 11.0, 6.0, 2.5):
                 cur_ribbon.append((v_sub(pos, v_mul(f_i, back_m)), 0.0, math.radians(-5.0), 0.0, "deck"))
@@ -697,7 +674,7 @@ def main() -> None:
             for s_i in range(n_steps + 1):
                 u = s_i / n_steps
                 t_now = t0 + u * dur
-                pitch = math.radians(-5.0 * (1.0 - smootherstep(u)) - 15.0 * math.sin(math.pi * u) + 5.0 * smootherstep(max(0.0, (u - 0.65) / 0.35)))
+                pitch = math.radians(-5.0 * (1.0 - smootherstep(u)) - 14.0 * math.sin(math.pi * u) + 8.0 * smootherstep(max(0.0, (u - 0.62) / 0.38)))
                 roll = 0.0
                 speed = 54.0 + 13.0 * smoothstep(u)
                 _, _, b_c = frame_from_ypr(yaw, pitch, 0.0)
@@ -711,41 +688,34 @@ def main() -> None:
                 emit_pose(t_now, pos, yaw, pitch, 0.0, vel, True, 0.0, force_emit=(s_i in (0, n_steps)))
 
             ribbons.append((cur_ribbon, False, True))
-            # Beat Ring Gate #00 at cliff launch edge!
             gate_specs.append((pos, yaw, pitch, 0.0, "neonGold", False))
 
         elif kind == "GROUND_SHORT":
-            # Tight, thrilling 1-Mark (~0.94s) banked rollercoaster ribbon!
-            m0_idx = iv["m0"]
             is_final_tail = (iv["m1"] == -1)
             live_landings.append(int(round(t0 * rate)))
             if cur_air_start_sample is not None:
                 jumps_list.append([cur_air_start_sample, int(round(t0 * rate))])
                 cur_air_start_sample = None
 
-            # Deep 4-wheel suspension SLAM on touchdown!
             susp_vz = -3.8
             susp_z = -0.08
-            # Beat Ring Gate right at LAND_SLAM entry!
-            land_pitch = max(math.radians(-11.0), min(math.radians(8.0), pitch + math.radians(5.0)))
+            # Exact C1 tangent-matched catch pitch (ZERO sudden angle kink on landing!)
+            land_pitch = max(math.radians(-16.0), min(math.radians(10.0), pitch))
             gate_specs.append((pos, yaw, land_pitch, 0.0, "neonGold", False))
 
-            # Decide turn direction & steepness so every short ribbon feels exhilarating!
             tdir = pick_turn_dir(yaw, iv_idx)
             yaw_start = yaw
             yaw_delta = 0.0 if is_final_tail else (tdir * math.radians(32.0 + (iv_idx % 3) * 8.0))
             bank_peak = 0.0 if is_final_tail else (-tdir * math.radians(46.0 + (iv_idx % 2) * 8.0))
-            # Altitude recovery slope if low, or exhilarating dip if high!
             if is_final_tail:
                 end_pitch = math.radians(2.0)
             elif pos[1] < 36.0:
                 end_pitch = math.radians(15.0)
             elif pos[1] > 66.0:
-                end_pitch = math.radians(-8.0)
+                end_pitch = math.radians(-6.0)
             else:
-                end_pitch = math.radians(6.0 if (iv_idx % 2 == 0) else -4.0)
+                end_pitch = math.radians(7.0 if (iv_idx % 2 == 0) else -3.0)
 
-            # Solid 5m catch apron behind landing point
             _, _, b_l = frame_from_ypr(yaw_start, land_pitch, 0.0)
             f_l = v_mul(b_l, -1.0)
             cur_ribbon = [
@@ -767,7 +737,6 @@ def main() -> None:
                 vel = v_mul(b_c, -speed)
                 pos = v_add(pos, v_mul(vel, dt_s))
 
-                # Spring-damper suspension recovery
                 susp_vz += (-62.0 * susp_z - 12.0 * susp_vz) * dt_s
                 susp_z = max(-0.26, min(0.14, susp_z + susp_vz * dt_s))
 
@@ -779,13 +748,10 @@ def main() -> None:
                 emit_pose(t_now, pos, yaw, pitch, roll, vel, True, susp_z, force_emit=(s_i == n_steps))
 
             ribbons.append((cur_ribbon, False, True))
-            # Beat Ring Gate at cliff launch exit!
             if not is_final_tail:
                 gate_specs.append((pos, yaw, pitch, 0.0, "neonCoral", False))
 
         elif kind == "GROUND_CORKSCREW":
-            # Iconic 2-Mark 360° solid steel-and-neon ribbed helical corkscrew tunnel!
-            # Car lands at t0 (m0), hits FULL 180° UPSIDE-DOWN at t_mid (m_mid), exits upright at t1 (m1)!
             cork_count += 1
             twist_dir = 1.0 if (cork_count % 2 == 1) else -1.0
             t_mid = iv["t_mid"]
@@ -796,7 +762,7 @@ def main() -> None:
 
             susp_vz = -3.8
             susp_z = -0.08
-            land_pitch = max(math.radians(-9.0), min(math.radians(6.0), pitch + math.radians(5.5)))
+            land_pitch = max(math.radians(-14.0), min(math.radians(8.0), pitch))
             gate_specs.append((pos, yaw, land_pitch, 0.0, "neonGold", False))
 
             yaw_cork = yaw
@@ -815,14 +781,13 @@ def main() -> None:
                 u = s_i / n_steps
                 t_now = t0 + u * dur
                 dt_s = dur / n_steps
-                if u < 0.20:
-                    pitch = land_pitch * (1.0 - smootherstep(u / 0.20))
+                if u < 0.24:
+                    pitch = land_pitch * (1.0 - smootherstep(u / 0.24))
                 elif u < 0.80:
-                    pitch = math.radians(2.0 * math.sin(math.pi * (u - 0.20) / 0.60))
+                    pitch = math.radians(2.0 * math.sin(math.pi * (u - 0.24) / 0.56))
                 else:
-                    pitch = math.radians(5.0 * smootherstep((u - 0.80) / 0.20))
+                    pitch = math.radians(5.5 * smootherstep((u - 0.80) / 0.20))
 
-                # Exact 0 -> ±360° roll with ±180° peak aligned tightly at t_mid!
                 u_mid = (t_mid - t0) / dur
                 if u <= u_mid:
                     roll = twist_dir * math.pi * smootherstep(u / max(0.1, u_mid))
@@ -840,11 +805,10 @@ def main() -> None:
                 susp_z = max(-0.26, min(0.14, susp_z + susp_vz * dt_s))
 
                 tag = "catchVocal" if u < 0.16 else ("boostDeck" if u > 0.78 else "deck")
-                if v_len(v_sub(pos, last_rp)) >= 2.15 or s_i == n_steps:
+                if v_len(v_sub(pos, last_rp)) >= 2.2 or s_i == n_steps:
                     cur_ribbon.append((pos, yaw_cork, pitch, roll, tag))
                     last_rp = pos
 
-                # Place full-circle cyan Beat Ring Gate right at 180° upside-down apex!
                 if not mid_gate_done and t_now >= t_mid:
                     mid_gate_done = True
                     gate_specs.append((cork_axis_pos, yaw_cork, pitch, 0.0, "neonCyan", True))
@@ -853,11 +817,9 @@ def main() -> None:
                 emit_pose(t_now, pos, yaw_cork, pitch, roll, vel, True, susp_z, force_emit=(s_i == n_steps or (t_now >= t_mid and t_now - dt_s < t_mid)))
 
             ribbons.append((cur_ribbon, True, True))
-            # Launch gate at corkscrew exit!
             gate_specs.append((pos, yaw_cork, pitch, 0.0, "neonGold", False))
 
         elif kind == "AIR_ARC":
-            # Pure ballistic g = -9.81 m/s² flight triggered by CLIFF_LAUNCH, AIR_BOUNCE_LAUNCH, or SKY_WALL_RICOCHET!
             launch_ev = iv["launch_ev"]
             m0_idx = iv["m0"]
             m1_idx = iv["m1"]
@@ -866,53 +828,106 @@ def main() -> None:
                 cur_air_start_sample = m0_samp
 
             tier_next = m_tier[m1_idx] if m1_idx >= 0 else 2
-            y_target = pick_target_altitude(pos[1], dur, tier_next, iv_idx)
-
             yaw_in = yaw
-            wall_turn_sign = 0.0
+            pitch_in = pitch
 
+            # Determine if this interval starts with a SILKY C1/C2 CURVED SURFACE RIDE:
+            # - AIR_BOUNCE_LAUNCH -> 0.28s concave Sky Kicker Island scoop (tangent-matched!)
+            # - SKY_WALL_RICOCHET -> 0.40s curved 58°-banked Sky Wall-Ride bowl (±32° smooth sweep!)
+            # - CLIFF_LAUNCH      -> 0.00s (immediate ballistic flight straight off the ground ribbon!)
             if launch_ev == "AIR_BOUNCE_LAUNCH":
-                # Mid-air Sky Kicker Pad slam & instant consecutive launch!!
+                kicker_count += 1
+                surf_dur = min(0.28, dur * 0.42)
                 stunts_list.append({"impactSample": m0_samp, "kind": "air_bounce"})
                 live_landings.append(m0_samp)
+                tdir = pick_turn_dir(yaw_in, iv_idx)
+                yaw_out = yaw_in + tdir * math.radians(10.0)
+                bank_peak = -tdir * math.radians(14.0)
+                surf_tag = "boostDeck"
+                gate_col = "neonCoral" if m_tier[m0_idx] >= 2 else "neonCyan"
+            elif launch_ev == "SKY_WALL_RICOCHET":
+                wall_count += 1
+                surf_dur = min(0.42, dur * 0.44)
+                stunts_list.append({"impactSample": m0_samp, "kind": "curved_wall_ride"})
+                live_landings.append(m0_samp)
+                tdir = pick_turn_dir(yaw_in, iv_idx)
+                # Silky ±34° sweeping banked curve (NEVER a jarring 90° Z-snap!)
+                yaw_out = yaw_in + tdir * math.radians(34.0)
+                bank_peak = -tdir * math.radians(58.0)
+                surf_tag = "deflectorFace"
+                gate_col = "neonGold"
+            else:
+                surf_dur = 0.0
+                yaw_out = yaw_in
+                bank_peak = 0.0
+                surf_tag = "boostDeck"
+                gate_col = "neonGold"
+
+            air_dur = max(0.18, dur - surf_dur)
+            speed_h = 63.0
+            y_target = pick_target_altitude(pos[1], air_dur, tier_next, iv_idx)
+            _, pitch_out = solve_ballistic_vy0(pos[1], y_target, air_dur, speed_h)
+
+            # Phase 1: Silky C1/C2 curved surface ride (Sky Kicker scoop OR Curved Banked Sky Wall-Ride!)
+            if surf_dur > 0.0:
+                n_surf = max(6, int(round(surf_dur / DT)))
                 susp_vz = -3.4
                 susp_z = -0.06
-                # Subtle exciting heading kick (±16°) on aerial bounce!
-                tdir = pick_turn_dir(yaw, iv_idx)
-                yaw = yaw + tdir * math.radians(15.0)
-                speed_h = 62.0
-                vy0, launch_p = solve_ballistic_vy0(pos[1], y_target, dur, speed_h)
-                kicker_specs.append((pos, yaw, launch_p, "neonCoral" if m_tier[m0_idx] >= 2 else "neonCyan"))
-                gate_specs.append((pos, yaw, launch_p, 0.0, "neonCoral" if m_tier[m0_idx] >= 2 else "neonCyan", False))
+                _, _, b_s0 = frame_from_ypr(yaw_in, pitch_in, 0.0)
+                f_s0 = v_mul(b_s0, -1.0)
+                # Smooth 4.5m entry apron behind t0 so the curved scoop/wall welcomes the car seamlessly!
+                pad_ribbon = [
+                    (v_sub(pos, v_mul(f_s0, 4.6)), yaw_in, pitch_in, 0.0, "catchBeat" if launch_ev == "AIR_BOUNCE_LAUNCH" else "deflectorFace"),
+                    (v_sub(pos, v_mul(f_s0, 2.2)), yaw_in, pitch_in, 0.0, surf_tag),
+                    (pos, yaw_in, pitch_in, 0.0, surf_tag),
+                ]
+                last_rp = pos
+                # Place glowing smooth Beat Ring Gate right at entry hit (t0 = exact Mark beat!)
+                gate_specs.append((pos, yaw_in, pitch_in, 0.0, gate_col, False))
 
-            elif launch_ev == "SKY_WALL_RICOCHET":
-                # Giant angled Sky Deflector Wall bank-slap & sharp ±44° heading snap!
-                stunts_list.append({"impactSample": m0_samp, "kind": "sky_wall_ricochet"})
-                susp_vz = -3.0
-                susp_z = -0.05
-                wall_turn_sign = pick_turn_dir(yaw, iv_idx)
-                yaw = yaw + wall_turn_sign * math.radians(44.0)
-                speed_h = 63.0
-                vy0, launch_p = solve_ballistic_vy0(pos[1], y_target, dur, speed_h)
-                wall_specs.append((pos, yaw_in, yaw, launch_p, wall_turn_sign))
-                gate_specs.append((pos, yaw, launch_p, 0.0, "neonGold", False))
+                for s_i in range(1, n_surf + 1):
+                    u = s_i / n_surf
+                    t_now = t0 + u * surf_dur
+                    dt_s = surf_dur / n_surf
+                    yaw = yaw_in + (yaw_out - yaw_in) * smootherstep(u)
+                    pitch = pitch_in + (pitch_out - pitch_in) * smootherstep(u)
+                    roll = bank_peak * (math.sin(math.pi * u) ** 1.1)
+                    speed = 63.0 + 3.0 * u
+                    _, _, b_c = frame_from_ypr(yaw, pitch, 0.0)
+                    vel = v_mul(b_c, -speed)
+                    pos = v_add(pos, v_mul(vel, dt_s))
 
+                    susp_vz += (-72.0 * susp_z - 12.5 * susp_vz) * dt_s
+                    susp_z = max(-0.24, min(0.14, susp_z + susp_vz * dt_s))
+
+                    if v_len(v_sub(pos, last_rp)) >= 1.9 or s_i == n_surf:
+                        pad_ribbon.append((pos, yaw, pitch, roll, surf_tag))
+                        last_rp = pos
+                    emit_pose(t_now, pos, yaw, pitch, roll, vel, True, susp_z, force_emit=(s_i == n_surf))
+
+                ribbons.append((pad_ribbon, False, launch_ev == "SKY_WALL_RICOCHET"))
+                # Re-solve exact ballistic vy0 from the actual curved exit position so altitude stays locked!
+                vy0, pitch = solve_ballistic_vy0(pos[1], y_target, air_dur, speed_h)
             else:
-                # CLIFF_LAUNCH off the previous ground ribbon!
-                speed_h = 63.0
-                vy0, launch_p = solve_ballistic_vy0(pos[1], y_target, dur, speed_h)
-                susp_vz += 1.2
+                # CLIFF_LAUNCH: match incoming ribbon pitch smoothly for clean C1 launch (adjust subtly within ±5°)
+                vy0_ideal, p_ideal = solve_ballistic_vy0(pos[1], y_target, air_dur, speed_h)
+                p_launch = max(pitch_in - math.radians(6.0), min(pitch_in + math.radians(8.0), p_ideal))
+                vy0 = math.tan(p_launch) * speed_h
+                pitch = p_launch
+                susp_vz += 1.1
 
-            # Exact ballistic initial velocity
+            # Phase 2: Pure ballistic g = -9.81 m/s² sky flight (ZERO wobble, silky nose-follow!)
             f_h = (math.sin(yaw), 0.0, -math.cos(yaw))
             v0 = (f_h[0] * speed_h, vy0, f_h[2] * speed_h)
             p0 = pos
+            t_air0 = t0 + surf_dur
+            n_air = max(4, int(round(air_dur / DT)))
 
-            for s_i in range(1, n_steps + 1):
-                u = s_i / n_steps
-                dt_f = u * dur
-                t_now = t0 + dt_f
-                dt_s = dur / n_steps
+            for s_i in range(1, n_air + 1):
+                u = s_i / n_air
+                dt_f = u * air_dur
+                t_now = t_air0 + dt_f
+                dt_s = air_dur / n_air
                 pos = (
                     p0[0] + v0[0] * dt_f,
                     p0[1] + v0[1] * dt_f - 0.5 * G * dt_f * dt_f,
@@ -921,52 +936,31 @@ def main() -> None:
                 vel = (v0[0], v0[1] - G * dt_f, v0[2])
                 vh = max(1.0, math.hypot(vel[0], vel[2]))
                 pitch = math.atan2(vel[1], vh)
-
-                # Silky visual wall-bank recovery after SKY_WALL_RICOCHET (ZERO wild spin!)
-                if launch_ev == "SKY_WALL_RICOCHET" and dt_f < 0.28:
-                    roll = (-wall_turn_sign * math.radians(42.0)) * (1.0 - smootherstep(dt_f / 0.28))
-                else:
-                    roll = 0.0
-
-                # Smoothly transition heading over first 0.14s on sharp bounces/ricochets so chase cam flows!
-                if launch_ev in ("SKY_WALL_RICOCHET", "AIR_BOUNCE_LAUNCH") and dt_f < 0.14:
-                    blend = smootherstep(dt_f / 0.14)
-                    vis_yaw = yaw_in + (yaw - yaw_in) * blend
-                else:
-                    vis_yaw = yaw
+                roll = 0.0
 
                 susp_vz += (-28.0 * (susp_z - 0.14) - 8.5 * susp_vz) * dt_s
-                susp_z = max(-0.26, min(0.16, susp_z + susp_vz * dt_s))
+                susp_z = max(-0.24, min(0.16, susp_z + susp_vz * dt_s))
 
-                # Mark mid-air kicker contact visually as grounded for 1 frame so contact shadow flashes!
-                is_kick_flash = (launch_ev == "AIR_BOUNCE_LAUNCH" and dt_f < 0.05)
-                emit_pose(t_now, pos, vis_yaw, pitch, roll, vel, is_kick_flash, susp_z, force_emit=(s_i == n_steps))
+                emit_pose(t_now, pos, yaw, pitch, 0.0, vel, False, susp_z, force_emit=(s_i == n_air))
 
-    # Guarantee exact final sample == frames for Excerpt.load invariant
+    # Guarantee exact final sample == frames
     if poses_rows and poses_rows[-1][0] < frames:
         last_p = list(poses_rows[-1])
         last_p[0] = frames
         poses_rows.append(last_p)
 
-    # Build ALL 3D meshes into SmoothObjBank
+    # Emit ALL continuous ribbons + silky smooth swept Beat Ring Gates!
     for r_stations, is_cork, is_bowl in ribbons:
         build_track_ribbon(bank, r_stations, half_width=4.6, is_corkscrew=is_cork, is_banked_bowl=is_bowl)
 
-    for k_pos, k_yaw, k_pitch, k_neon in kicker_specs:
-        bank.add_sky_kicker_pad(k_pos, k_yaw, k_pitch, k_neon)
-
-    for w_pos, w_yin, w_yout, w_pitch, w_sign in wall_specs:
-        bank.add_sky_deflector_wall(w_pos, w_yin, w_yout, w_pitch, w_sign)
-
     for g_pos, g_yaw, g_pitch, g_roll, g_neon, is_full in gate_specs:
         gr, gu, gb = frame_from_ypr(g_yaw, g_pitch, g_roll)
-        bank.add_ring_gate(g_pos, gr, gu, gb, radius=5.4 if is_full else 5.8, neon_mat=g_neon, full_circle=is_full)
+        bank.add_smooth_arch_tube(g_pos, gr, gu, gb, radius=5.4 if is_full else 5.8, neon_mat=g_neon, full_circle=is_full, add_glow_halo=True)
 
-    # Clean stale track OBJ files so unused buckets never linger
     track_mats = [
         "deck", "boostDeck", "catchVocal", "catchBeat", "deflectorFace",
         "wallBlue", "wallPearl", "curbDark", "underHull",
-        "neonCyan", "neonGold", "neonCoral",
+        "neonCyan", "neonGold", "neonCoral", "gateGlow",
     ]
     for m in track_mats:
         old = ASSETS / f"{m}.obj"
@@ -975,25 +969,23 @@ def main() -> None:
 
     written = bank.save(ASSETS)
 
-    # Update track.json cleanly (preserving audio sha, rhythm HUD tracks, userMarks, songEnv!)
     ys = [p[2] for p in poses_rows]
     zs = [p[3] for p in poses_rows]
     xs = [p[1] for p in poses_rows]
-    print(f"Full trajectory bounds: X=[{min(xs):.1f}, {max(xs):.1f}] Y=[{min(ys):.1f}, {max(ys):.1f}] Z=[{min(zs):.1f}, {max(zs):.1f}]")
-    print(f"Structures: {len(ribbons)} ribbons ({cork_count} 360° corkscrews), {len(kicker_specs)} Sky Kicker Pads, {len(wall_specs)} Sky Deflector Walls, {len(gate_specs)} Beat Ring Gates")
+    print(f"Full C1/C2 trajectory bounds: X=[{min(xs):.1f}, {max(xs):.1f}] Y=[{min(ys):.1f}, {max(ys):.1f}] Z=[{min(zs):.1f}, {max(zs):.1f}]")
+    print(f"Structures: {len(ribbons)} smooth ribbons ({cork_count} corkscrews, {kicker_count} curved sky kickers, {wall_count} curved banked sky walls), {len(gate_specs)} smooth swept Beat Arches")
 
-    base["physicsEngine"] = "TrackmaniaSpline-Ballistic-Full155"
+    base["physicsEngine"] = "TrackmaniaSpline-Ballistic-C2-Full155"
     base["poses"] = poses_rows
     base["jumps"] = jumps_list
     base["liveLandings"] = sorted(set(live_landings))
     base["stunts"] = stunts_list
 
-    # Preserve existing scenery meshes list (build_daylight_sky.py will immediately refresh them)
     keep_scenery = [m for m in base.get("meshes", []) if m not in track_mats]
     base["meshes"] = list(dict.fromkeys(written + keep_scenery))
 
     track_path.write_text(json.dumps(base, ensure_ascii=False), encoding="utf-8")
-    print(f"Wrote FULL 155.7s track.json ({len(poses_rows)} poses, {len(jumps_list)} jumps, {len(live_landings)} landings, {len(stunts_list)} air stunts)!")
+    print(f"Wrote FULL 155.7s C2 track.json ({len(poses_rows)} poses, {len(jumps_list)} jumps, {len(live_landings)} landings, {len(stunts_list)} stunts)!")
 
 
 if __name__ == "__main__":

@@ -12,8 +12,8 @@ android {
         applicationId = "com.allenxr.automusicxr"
         minSdk = 35
         targetSdk = 35
-        versionCode = 11
-        versionName = "3.1.0-sky-stunt-90fps"
+        versionCode = 12
+        versionName = "4.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters.add("arm64-v8a") }
@@ -44,7 +44,6 @@ android {
 
 dependencies {
     implementation(libs.androidx.core.ktx)
-    implementation("com.github.stephengold:jolt-jni-Android:4.3.0")
     implementation(platform(libs.spatial.bom))
     implementation(libs.spatial.core)
     implementation(libs.spatial.ui.platform)

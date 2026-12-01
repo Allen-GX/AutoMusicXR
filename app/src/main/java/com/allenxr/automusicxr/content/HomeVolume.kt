@@ -16,8 +16,10 @@ import androidx.compose.ui.unit.sp
 import com.pico.spatial.ui.design.Button
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.foundation.content.SpatialView
+import com.pico.spatial.ui.foundation.effect3d.rotate3D
 import com.pico.spatial.ui.foundation.geometry.DpOffset3D
 import com.pico.spatial.ui.foundation.geometry.NormalizedPoint3D
+import com.pico.spatial.ui.foundation.geometry.RotationAxis3D
 import com.pico.spatial.ui.foundation.layout.zOffset
 import com.pico.spatial.ui.foundation.material.backgroundMaterial
 import com.pico.spatial.ui.foundation.window.Augment
@@ -36,24 +38,15 @@ fun HomeVolume() {
     val context = LocalContext.current
     var requested by remember { mutableStateOf(false) }
     var excerpt by remember { mutableStateOf<Excerpt?>(null) }
-    var livePhysics by remember { mutableStateOf<JoltLiveEngine?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-
-    DisposableEffect(livePhysics) {
-        val engine = livePhysics
-        onDispose { engine?.close() }
-    }
 
     LaunchedEffect(requested) {
         if (!requested) return@LaunchedEffect
         try {
-            val (loadedEx, loadedPhys) = withContext(Dispatchers.IO) {
-                val ex = Excerpt.load(context.assets)
-                val phys = if (ex.physicsEngine.startsWith("Jolt")) JoltLiveEngine.create(context.assets, ex) else null
-                ex to phys
+            val loadedEx = withContext(Dispatchers.IO) {
+                Excerpt.load(context.assets)
             }
             excerpt = loadedEx
-            livePhysics = loadedPhys
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -65,10 +58,8 @@ fun HomeVolume() {
 
     val loaded = excerpt
     if (requested && loaded != null) {
-        RacePlayback(loaded, livePhysics) { reason ->
+        RacePlayback(loaded) { reason ->
             error = reason
-            livePhysics?.close()
-            livePhysics = null
             excerpt = null
             requested = false
         }
@@ -136,7 +127,7 @@ private fun SongPanel(loading: Boolean, error: String?, onStart: () -> Unit, onC
 }
 
 @Composable
-private fun RacePlayback(excerpt: Excerpt, livePhysics: JoltLiveEngine?, onStop: (String?) -> Unit) {
+private fun RacePlayback(excerpt: Excerpt, onStop: (String?) -> Unit) {
     val context = LocalContext.current
     var scene by remember(excerpt) { mutableStateOf<RaceScene?>(null) }
     var sceneError by remember(excerpt) { mutableStateOf<Exception?>(null) }
@@ -162,28 +153,26 @@ private fun RacePlayback(excerpt: Excerpt, livePhysics: JoltLiveEngine?, onStop:
         var clock: ExcerptClock? = null
         try {
             frameTick = 0
-            val engine = livePhysics
-            ready.draw(engine?.poseAtFrame(0) ?: excerpt.poseAt(0), 0, excerpt)
+            ready.draw(excerpt.poseAt(0), 0, excerpt)
             // Allow native SpatialPack mesh/texture uploads to settle so frame 0 renders complete PBR geometry
             delay(500L)
             val active = ExcerptClock.start(context, excerpt) { onStop(null) }
             clock = active
             activeClock = active
-            Log.i(LOG_TAG, "Playback started, frames=" + excerpt.frameCount + ", liveJolt=" + (engine != null))
+            Log.i(LOG_TAG, "Playback started, frames=" + excerpt.frameCount + ", engine=" + excerpt.physicsEngine)
             var jumpIndex = 0
+            // Crisp +25ms 3D car micro-anticipation on top of +115ms DAC lead so landings & arches hit dead-on!
+            val carLeadSamples = (excerpt.sampleRate * 25L / 1000L).toInt()
             while (true) {
                 val frame = withFrameNanos { active.playedFrames() }
                 if (!active.isPaused()) {
-                    val pose = engine?.poseAtFrame(frame) ?: excerpt.poseAt(frame)
-                    ready.draw(pose, frame, excerpt)
+                    val carFrame = (frame + carLeadSamples).coerceIn(0, excerpt.frameCount)
+                    val pose = excerpt.poseAt(carFrame)
+                    ready.draw(pose, carFrame, excerpt)
                     frameTick++
                 }
                 while (jumpIndex < excerpt.landings.size && frame >= excerpt.landings[jumpIndex]) {
-                    Log.i(
-                        LOG_TAG,
-                        "Landing " + (jumpIndex + 1) + " at sample " + excerpt.landings[jumpIndex] +
-                            (engine?.let { " (joltLiveLandings=${it.liveLandings}, midAirImpacts=${it.liveMidAirImpacts})" } ?: "")
-                    )
+                    Log.i(LOG_TAG, "Landing " + (jumpIndex + 1) + " at sample " + excerpt.landings[jumpIndex])
                     jumpIndex++
                 }
                 if (frame >= excerpt.frameCount) {
@@ -204,6 +193,7 @@ private fun RacePlayback(excerpt: Excerpt, livePhysics: JoltLiveEngine?, onStop:
     }
 
     Box(Modifier.fillMaxSize()) {
+        // Pure unobstructed sky Portal (aligned to Volume Front Z plane!) — Pause/Exit moved to bottom console!
         SpatialView(modifier = Modifier.fillMaxSize(), initial = { content, _ ->
             try {
                 scene = RaceScene(excerpt).also { race ->
@@ -213,59 +203,46 @@ private fun RacePlayback(excerpt: Excerpt, livePhysics: JoltLiveEngine?, onStop:
                 sceneError = e
             }
         })
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(52.dp)
-                .zOffset { 420.dp.toPx() },
-            horizontalArrangement = Arrangement.spacedBy(18.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Button(
-                modifier = Modifier.width(164.dp).height(74.dp).testTag("exit-race"),
-                onClick = {
-                    Log.i(LOG_TAG, "Playback exited")
-                    onStop(null)
-                }
-            ) { Text("退出", fontSize = 26.sp, fontWeight = FontWeight.SemiBold) }
-            Button(
-                modifier = Modifier.width(164.dp).height(74.dp).testTag("pause-race"),
-                onClick = {
-                    val c = activeClock ?: return@Button
-                    if (c.isPaused()) {
-                        c.resume()
-                        paused = false
-                    } else {
-                        c.pause()
-                        paused = true
-                    }
-                }
-            ) {
-                Text(
-                    text = if (paused) "继续" else "暂停",
-                    fontSize = 26.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-        }
     }
 
-    // External bottom SpatialUI Augment toolbar: floats cleanly OUTSIDE the Portal so lyrics & 3-lane HUD NEVER occlude the car!
+    // Unified 3-Zone Bottom XR Console: same Front Z plane as Portal, small see-through gap, gently tilted upward!
     Augment(
         anchor = NormalizedPoint3D.BottomFront,
         alignment = AugmentContentAlignment.TopCenter,
-        offset = DpOffset3D(0.dp, 16.dp, 0.dp),
+        offset = DpOffset3D(0.dp, 18.dp, 0.dp),
         enableMaterialBackground = false,
-        focusable = false,
+        focusable = true,
     ) {
-        RhythmHudCard(
+        BottomRaceConsole(
             excerpt = excerpt,
             frameProvider = {
                 @Suppress("UNUSED_EXPRESSION")
                 frameTick
                 activeClock?.playedFrames() ?: 0
             },
-            modifier = Modifier.width(960.dp).height(248.dp),
+            paused = paused,
+            onTogglePause = {
+                val c = activeClock ?: return@BottomRaceConsole
+                if (c.isPaused()) {
+                    c.resume()
+                    paused = false
+                } else {
+                    c.pause()
+                    paused = true
+                }
+            },
+            onExit = {
+                Log.i(LOG_TAG, "Playback exited")
+                onStop(null)
+            },
+            modifier = Modifier
+                .width(1480.dp)
+                .height(248.dp)
+                .rotate3D(
+                    degree = -14f,
+                    axis = RotationAxis3D.X,
+                    pivot = NormalizedPoint3D(0.5f, 0f, 0.5f),
+                ),
         )
     }
 }

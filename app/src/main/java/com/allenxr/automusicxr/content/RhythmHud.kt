@@ -3,39 +3,289 @@ package com.allenxr.automusicxr.content
 import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.pico.spatial.ui.design.Button
+import com.pico.spatial.ui.design.Text
 import kotlin.math.abs
 import kotlin.math.exp
 
 /**
+ * Unified 3-Zone Bottom XR Console Panel (strictly narrower than the Portal window):
+ *  - Left Zone   : Song title, artist, live gradient progress bar & elapsed/total timestamp
+ *  - Center Zone : 3-Lane Rhythm Chart HUD (Drum / Lyric Char / Calibrated User Mark) + Karaoke line
+ *  - Right Zone  : Clean Pause/Resume & Exit spatial controls
+ */
+@Composable
+internal fun BottomRaceConsole(
+    excerpt: Excerpt,
+    frameProvider: () -> Int,
+    paused: Boolean,
+    onTogglePause: () -> Unit,
+    onExit: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier.clip(RoundedCornerShape(28.dp)),
+    ) {
+        // Unified beat-reactive dark-azure glass backdrop + luminous outer border across all 3 zones
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val frame = frameProvider()
+            val sr = excerpt.sampleRate.toFloat()
+            val w = size.width
+            val h = size.height
+            if (w <= 1f || h <= 1f) return@Canvas
+            val u = (h / 248f).coerceAtLeast(0.90f)
+
+            val lastMark = excerpt.latestMark(frame)
+            val sinceMark = if (lastMark != null) ((frame - lastMark.sample).coerceAtLeast(0)) / sr else 5f
+            val markTier = lastMark?.tier ?: 1
+            val tierBoost = when (markTier) {
+                3 -> 1.45f
+                2 -> 1.18f
+                else -> 0.90f
+            }
+            val markAlpha = (if (sinceMark < 0.36f) exp(-sinceMark * 11.5f) * tierBoost else 0f).coerceIn(0f, 1f)
+            val fxColor = when (markTier) {
+                3 -> Color(0xFFFFB800)
+                2 -> Color(0xFFF43F97)
+                else -> Color(0xFF22EEFF)
+            }
+
+            drawRoundRect(
+                color = Color(0xE80A1C35),
+                topLeft = Offset.Zero,
+                size = Size(w, h),
+                cornerRadius = CornerRadius(28f * u, 28f * u),
+            )
+            if (markAlpha > 0.08f) {
+                drawRoundRect(
+                    color = fxColor.copy(alpha = 0.18f * markAlpha * markAlpha),
+                    topLeft = Offset.Zero,
+                    size = Size(w, h),
+                    cornerRadius = CornerRadius(28f * u, 28f * u),
+                )
+            }
+            drawRoundRect(
+                color = if (markAlpha > 0.12f) fxColor.copy(alpha = 0.45f + 0.55f * markAlpha) else Color(0x7838BDF8),
+                topLeft = Offset(3f * u, 3f * u),
+                size = Size(w - 6f * u, h - 6f * u),
+                cornerRadius = CornerRadius(25f * u, 25f * u),
+                style = Stroke(width = (2.6f + 5.2f * markAlpha) * u),
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // --- LEFT ZONE: Song Info & Live Progress Bar ---
+            SongProgressZone(
+                excerpt = excerpt,
+                frameProvider = frameProvider,
+                modifier = Modifier
+                    .width(268.dp)
+                    .fillMaxHeight()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+            )
+
+            // Subtle frosted hairline divider
+            Box(
+                modifier = Modifier
+                    .width(1.5.dp)
+                    .fillMaxHeight(0.76f)
+                    .background(Color(0x4538BDF8)),
+            )
+
+            // --- CENTER ZONE: 3-Lane Rhythm Chart HUD (unchanged core layout) ---
+            RhythmHudCard(
+                excerpt = excerpt,
+                frameProvider = frameProvider,
+                drawBackdrop = false,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .padding(horizontal = 8.dp),
+            )
+
+            // Subtle frosted hairline divider
+            Box(
+                modifier = Modifier
+                    .width(1.5.dp)
+                    .fillMaxHeight(0.76f)
+                    .background(Color(0x4538BDF8)),
+            )
+
+            // --- RIGHT ZONE: Playback Controls (Pause/Resume & Exit) ---
+            Column(
+                modifier = Modifier
+                    .width(236.dp)
+                    .fillMaxHeight()
+                    .padding(horizontal = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterVertically),
+            ) {
+                Button(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(74.dp)
+                        .testTag("pause-race"),
+                    onClick = onTogglePause,
+                ) {
+                    Text(
+                        text = if (paused) "继续播放" else "暂停",
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                Button(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(74.dp)
+                        .testTag("exit-race"),
+                    onClick = onExit,
+                ) {
+                    Text(
+                        text = "退出",
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SongProgressZone(
+    excerpt: Excerpt,
+    frameProvider: () -> Int,
+    modifier: Modifier = Modifier,
+) {
+    val totalSec = (excerpt.frameCount.toFloat() / excerpt.sampleRate).coerceAtLeast(1f)
+    val totalStr = remember(totalSec) { formatMmSs(totalSec) }
+    val curFrame = frameProvider()
+    val curSec = (curFrame.toFloat() / excerpt.sampleRate).coerceIn(0f, totalSec)
+    val progress = (curSec / totalSec).coerceIn(0f, 1f)
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0x3322D3EE))
+                    .padding(horizontal = 10.dp, vertical = 3.dp),
+            ) {
+                Text(
+                    text = "NOW PLAYING",
+                    color = Color(0xFF67E8F9),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            Text(
+                text = "与天齐",
+                color = Color(0xFFF8FAFC),
+                fontSize = 32.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = "池澜 · DJ冷冰冰",
+                color = Color(0xFF94A3B8),
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(14.dp),
+            ) {
+                val barH = 7.dp.toPx()
+                val cy = size.height * 0.5f
+                val r = barH * 0.5f
+                drawRoundRect(
+                    color = Color(0x36FFFFFF),
+                    topLeft = Offset(0f, cy - r),
+                    size = Size(size.width, barH),
+                    cornerRadius = CornerRadius(r, r),
+                )
+                val fillW = (size.width * progress).coerceAtLeast(barH)
+                drawRoundRect(
+                    brush = Brush.horizontalGradient(
+                        listOf(Color(0xFF22D3EE), Color(0xFFF43F97), Color(0xFFFBBF24)),
+                    ),
+                    topLeft = Offset(0f, cy - r),
+                    size = Size(fillW, barH),
+                    cornerRadius = CornerRadius(r, r),
+                )
+                drawCircle(
+                    color = Color.White,
+                    radius = 6.dp.toPx(),
+                    center = Offset((size.width * progress).coerceIn(6.dp.toPx(), size.width - 6.dp.toPx()), cy),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = formatMmSs(curSec),
+                    color = Color(0xFFE2E8F0),
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = totalStr,
+                    color = Color(0xFF94A3B8),
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+        }
+    }
+}
+
+private fun formatMmSs(sec: Float): String {
+    val s = sec.toInt().coerceAtLeast(0)
+    return "%02d:%02d".format(s / 60, s % 60)
+}
+
+/**
  * Compact, high-visibility 3-Lane Rhythm Chart HUD (Drum / Lyric Char / Calibrated User Mark).
- *
- * Sized to ~50% screen width and tall/large (~256 dp) so every drum hit, Chinese character,
- * and calibrated Mark diamond is unmistakably clear in front of the 3D Portal (zero occlusion).
- * Zero clunky side equalizer bars — pure sleek Beat Saber / Pistol Whip cyber-glass card.
  */
 @Composable
 internal fun RhythmHudCard(
     excerpt: Excerpt,
     frameProvider: () -> Int,
+    drawBackdrop: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val labelPaint = remember {
@@ -94,28 +344,30 @@ internal fun RhythmHudCard(
                 else -> Color(0xFFE879F9)
             }
 
-            // Sunlit deep-azure translucent glass toolbar backdrop + crisp Mark pulse border
-            drawRoundRect(
-                color = Color(0xE60B1E38),
-                topLeft = Offset.Zero,
-                size = Size(w, h),
-                cornerRadius = CornerRadius(26f * u, 26f * u),
-            )
-            if (markAlpha > 0.08f) {
+            if (drawBackdrop) {
+                // Sunlit deep-azure translucent glass toolbar backdrop + crisp Mark pulse border
                 drawRoundRect(
-                    color = fxColor.copy(alpha = 0.22f * markAlpha * markAlpha),
+                    color = Color(0xE60B1E38),
                     topLeft = Offset.Zero,
                     size = Size(w, h),
                     cornerRadius = CornerRadius(26f * u, 26f * u),
                 )
+                if (markAlpha > 0.08f) {
+                    drawRoundRect(
+                        color = fxColor.copy(alpha = 0.22f * markAlpha * markAlpha),
+                        topLeft = Offset.Zero,
+                        size = Size(w, h),
+                        cornerRadius = CornerRadius(26f * u, 26f * u),
+                    )
+                }
+                drawRoundRect(
+                    color = if (markAlpha > 0.12f) fxColor.copy(alpha = 0.40f + 0.60f * markAlpha) else Color(0x7038BDF8),
+                    topLeft = Offset(3f * u, 3f * u),
+                    size = Size(w - 6f * u, h - 6f * u),
+                    cornerRadius = CornerRadius(23f * u, 23f * u),
+                    style = Stroke(width = (2.4f + 5.5f * markAlpha) * u),
+                )
             }
-            drawRoundRect(
-                color = if (markAlpha > 0.12f) fxColor.copy(alpha = 0.40f + 0.60f * markAlpha) else Color(0x7038BDF8),
-                topLeft = Offset(3f * u, 3f * u),
-                size = Size(w - 6f * u, h - 6f * u),
-                cornerRadius = CornerRadius(23f * u, 23f * u),
-                style = Stroke(width = (2.4f + 5.5f * markAlpha) * u),
-            )
 
             // Layout inside 50%-width x 340dp card (fully proportional to actual high-DPI canvas px):
             // Top 25%: Huge bold Karaoke Lyric line

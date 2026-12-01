@@ -82,10 +82,13 @@ internal class RaceScene(excerpt: Excerpt) {
     private var camInitialized = false
     private var airZoom = 0f
 
-    // Vibrant Trackmania sunlit trim emissives (pulse crisply on every Mark beat!)
-    private val neonCyan = unlitOpaque(0x0ea5e9)
-    private val neonGold = unlitOpaque(0xf59e0b)
-    private val neonCoral = unlitOpaque(0xf43f5e)
+    // Vibrant Trackmania sunlit trim & smooth arch emissives (high-contrast jewel idle -> white-hot Mark burst!)
+    private val neonCyan = unlitOpaque(0x085888)
+    private val neonGold = unlitOpaque(0x9a5406)
+    private val neonCoral = unlitOpaque(0x98163a)
+    private val gateGlowMat = unlitAdd(0x000000).apply {
+        setCullingMode(MaterialCullingMode.NONE)
+    }
 
     // Clean airy additive VFX materials
     private val streakMat = unlitAdd(0x3a6482)
@@ -105,6 +108,9 @@ internal class RaceScene(excerpt: Excerpt) {
 
     init {
         val portal = group("sky_portal").apply {
+            // Place Portal flush with the Volume's front face (depth=0.60m -> front=+0.30m)
+            // so Portal and BottomFront console sit on the exact same Z plane in 3D stereo!
+            transform.setPosition(Vector3(0f, 0f, 0.285f))
             components.set(ModelComponent(MeshResource.createPlane(1.94f, 1.44f, 0.018f), PortalMaterial()))
             components.set(PortalComponent(world, true, false, true, false))
         }
@@ -155,22 +161,8 @@ internal class RaceScene(excerpt: Excerpt) {
             speedStreaks.add(st)
         }
 
-        // 4. 4 Subtle Portal-Border Rhythm Accent Bars (clean sky-pulse on every Mark!)
-        val edgeH = MeshResource.createBox(Vector3(1.90f, 0.016f, 0.01f), 0.003f)
-        val edgeV = MeshResource.createBox(Vector3(0.016f, 1.40f, 0.01f), 0.003f)
-        val edgeSpecs = arrayOf(
-            Pair(edgeH, Vector3(0f, 0.705f, -0.05f)),
-            Pair(edgeH, Vector3(0f, -0.705f, -0.05f)),
-            Pair(edgeV, Vector3(-0.955f, 0f, -0.05f)),
-            Pair(edgeV, Vector3(0.955f, 0f, -0.05f)),
-        )
-        for ((m, pos) in edgeSpecs) {
-            val bar = ModelEntity(m, portalEdgeMat).apply {
-                transform.setPosition(pos)
-            }
-            world.addChild(bar)
-            portalEdgeBars.add(bar)
-        }
+        // 4. (Portal border bars removed so front-aligned Portal stays 100% pure edge-to-edge sky;
+        //     Beat pulses radiate directly from the smooth swept 3D arches + gateGlow aura!)
 
         // 5. Sunlit Track, Fluffy 3D White Clouds & Coastal Sky-Metropolis PBR Meshes
         val sceneMaterials: List<Pair<String, () -> Material>> = listOf(
@@ -210,6 +202,7 @@ internal class RaceScene(excerpt: Excerpt) {
             "neonCyan" to { neonCyan },
             "neonGold" to { neonGold },
             "neonCoral" to { neonCoral },
+            "gateGlow" to { gateGlowMat },
             // Fluffy Sunlit 3D White Cumulus Clouds (bright snow tops -> warm ivory -> soft sky-blue belly!)
             "cloudTop" to {
                 pbr(0xffffff, metal = 0.0f, rough = 0.96f).apply {
@@ -491,17 +484,25 @@ internal class RaceScene(excerpt: Excerpt) {
             wheelSpinners[i].transform.setEulerAngles(EulerAngles(spinAngleDeg, 0f, 0f))
         }
 
-        // Crisp Daylight Rhythmic Pulse (energetic sunlit lift & glowing track trims — NEVER blinding glare!)
-        if (abs(masterPulse - lastLightPulse) > 0.03f) {
+        // High-contrast Daylight Rhythmic Pulse: deep jewel idle -> blazing white-hot flash + additive arch aura on Mark!
+        if (abs(masterPulse - lastLightPulse) > 0.02f) {
             lastLightPulse = masterPulse
-            sunLightComp.intensity = 1480f + 560f * p01
-            skyFillComp.intensity = 740f + 260f * p01
+            sunLightComp.intensity = 1440f + 720f * p01
+            skyFillComp.intensity = 700f + 340f * p01
 
             val p2 = p01 * p01
-            neonCyan.setBaseColor(Color4(0.06f + 0.55f * p2, 0.65f + 0.35f * p01, 0.92f + 0.08f * p01, 1f))
-            neonGold.setBaseColor(Color4(0.95f + 0.05f * p01, 0.62f + 0.36f * p01, 0.05f + 0.48f * p2, 1f))
-            neonCoral.setBaseColor(Color4(0.95f + 0.05f * p01, 0.25f + 0.45f * p2, 0.38f + 0.38f * p01, 1f))
-            streakMat.setBaseColor(Color4(0.18f + 0.48f * p01, 0.32f + 0.52f * p01, 0.48f + 0.46f * p01, 1f))
+            neonCyan.setBaseColor(Color4(0.04f + 0.88f * p2, 0.38f + 0.62f * p01, 0.62f + 0.38f * p01, 1f))
+            neonGold.setBaseColor(Color4(0.62f + 0.38f * p01, 0.34f + 0.64f * p01, 0.03f + 0.78f * p2, 1f))
+            neonCoral.setBaseColor(Color4(0.62f + 0.38f * p01, 0.10f + 0.68f * p2, 0.24f + 0.72f * p01, 1f))
+            streakMat.setBaseColor(Color4(0.18f + 0.56f * p01, 0.32f + 0.58f * p01, 0.48f + 0.50f * p01, 1f))
+
+            // Unmistakable additive inner-arch glow burst on every Mark beat!
+            val glowBurst = (0.08f + 0.92f * (p01 * 0.75f + p2 * 0.25f)).coerceIn(0f, 1f)
+            when (markTier) {
+                3 -> gateGlowMat.setBaseColor(Color4(glowBurst, glowBurst * 0.82f, glowBurst * 0.28f, 1f))
+                2 -> gateGlowMat.setBaseColor(Color4(glowBurst * 0.98f, glowBurst * 0.32f, glowBurst * 0.70f, 1f))
+                else -> gateGlowMat.setBaseColor(Color4(glowBurst * 0.24f, glowBurst * 0.88f, glowBurst, 1f))
+            }
 
             val edgeFlash = (markPulse * markPulse).coerceIn(0f, 0.85f)
             when (markTier) {

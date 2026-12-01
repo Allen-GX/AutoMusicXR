@@ -392,20 +392,32 @@ internal class RaceScene(excerpt: Excerpt) {
         lastPoseY = pose.height
         lastPoseZ = pose.z
 
-        // Spring-damped vertical motorsport chase camera
+        // Spring-damped Trackmania rollercoaster chase camera:
+        // - Keeps camera cleanly centered inside the 8.4m 360° corkscrew cylinder (ZERO ceiling occlusion!)
+        // - Gives generous vertical lag on 14m Mega-Drops so you VISUALLY watch the car plunge & SLAM!
+        val carUpY = 1f - 2f * (pose.quat.x * pose.quat.x + pose.quat.z * pose.quat.z)
+        val camTargetY = if (pose.grounded && carUpY < 0.85f) {
+            pose.height - (1f - carUpY) * 2.85f
+        } else {
+            pose.height
+        }
         if (!camInitialized || dtSec > 0.4f) {
-            camWorldY = pose.height
+            camWorldY = camTargetY
             airZoom = 0f
             camInitialized = true
         } else {
-            val followRate = if (pose.grounded) 9.0f else 3.4f
+            val followRate = when {
+                !pose.grounded -> 2.6f
+                carUpY < 0.65f -> 6.5f
+                else -> 8.5f
+            }
             val alpha = 1f - exp(-followRate * dtSec.coerceAtLeast(0.004f))
-            camWorldY += (pose.height - camWorldY) * alpha
-            camWorldY = camWorldY.coerceIn(pose.height - 3.6f, pose.height + 3.2f)
+            camWorldY += (camTargetY - camWorldY) * alpha
+            camWorldY = camWorldY.coerceIn(camTargetY - 5.5f, camTargetY + 6.5f)
 
-            val speedPull = ((smoothedSpeed - 52f) * 0.008f).coerceIn(-0.08f, 0.20f)
-            val targetZoom = (if (pose.grounded) 0f else -0.14f) - speedPull
-            airZoom += (targetZoom - airZoom) * (1f - exp(-6.0f * dtSec.coerceAtLeast(0.004f)))
+            val speedPull = ((smoothedSpeed - 54f) * 0.008f).coerceIn(-0.08f, 0.22f)
+            val targetZoom = (if (pose.grounded) 0f else -0.18f) - speedPull
+            airZoom += (targetZoom - airZoom) * (1f - exp(-5.5f * dtSec.coerceAtLeast(0.004f)))
         }
 
         // Physical event timers (Landing SLAM + Giant Wall Ricochet + Exact 0ms Calibrated Mark!)

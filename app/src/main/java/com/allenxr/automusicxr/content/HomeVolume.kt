@@ -49,7 +49,7 @@ fun HomeVolume() {
         try {
             val (loadedEx, loadedPhys) = withContext(Dispatchers.IO) {
                 val ex = Excerpt.load(context.assets)
-                val phys = JoltLiveEngine.create(context.assets, ex)
+                val phys = if (ex.physicsEngine.startsWith("Jolt")) JoltLiveEngine.create(context.assets, ex) else null
                 ex to phys
             }
             excerpt = loadedEx

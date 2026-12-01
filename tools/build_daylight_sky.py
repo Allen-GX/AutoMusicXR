@@ -224,8 +224,8 @@ class IndexedMeshBank:
 
     def cloud_puff(self, mat: str, cx: float, cy: float, cz: float, rx: float, ry: float, rz: float) -> None:
         """Silky smooth-normal 100-tri pillowy cumulus cloud puff (still super lightweight at 90fps!)."""
-        rings = 6
-        segs = 10
+        rings = 4
+        segs = 7
         pts = []
         nrms = []
         for r in range(rings + 1):
@@ -357,6 +357,11 @@ def main() -> None:
     dist_accum_b = 0.0
     dist_accum_c = 0.0
 
+    # Compute total horizontal track length so sky towers & clouds distribute evenly across any track length (90fps budget!)
+    total_len = sum(math.hypot(pts[i][0] - pts[i - 1][0], pts[i][2] - pts[i - 1][2]) for i in range(1, len(pts)))
+    bldg_step = max(78.0, total_len / 135.0)
+    cloud_step = max(96.0, total_len / 68.0)
+
     for i in range(1, len(pts)):
         x0, y0, z0 = pts[i - 1]
         x1, y1, z1 = pts[i]
@@ -368,7 +373,7 @@ def main() -> None:
 
         # 1. Sunlit coastal glass-and-pearl skyscrapers far below & wide beside the sky circuit (~210 towers -> super fast!)
         dist_accum_b += seg
-        if dist_accum_b >= 78.0:
+        if dist_accum_b >= bldg_step:
             dist_accum_b = 0.0
             for side in (-1.0, 1.0):
                 offset = rng.uniform(46.0, 92.0)
@@ -391,7 +396,7 @@ def main() -> None:
 
         # 2. Fluffy multi-puff 3D sunlit cumulus clouds floating gracefully beside & beneath the sky track!
         dist_accum_c += seg
-        if dist_accum_c >= 96.0:
+        if dist_accum_c >= cloud_step:
             dist_accum_c = 0.0
             for side in (-1.0, 1.0):
                 c_off = rng.uniform(36.0, 88.0)

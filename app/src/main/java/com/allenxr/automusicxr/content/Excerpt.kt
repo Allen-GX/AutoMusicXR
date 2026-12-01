@@ -58,6 +58,7 @@ internal data class UserMarkEvent(
 )
 
 internal class Excerpt private constructor(
+    val physicsEngine: String,
     val sampleRate: Int,
     val frameCount: Int,
     val cityTileSpan: Float,
@@ -236,7 +237,9 @@ internal class Excerpt private constructor(
             } else IntArray(0)
 
             val tileSpan = track.optDouble("cityTileSpan", 230.0).toFloat()
+            val physEngine = track.optString("physicsEngine", "")
             return Excerpt(
+                physEngine,
                 rate,
                 frames,
                 tileSpan,

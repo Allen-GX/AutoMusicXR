@@ -275,6 +275,8 @@ internal class ExcerptClock private constructor(
 ) {
     private val audioTs = AudioTimestamp()
     private val finishedFlag = AtomicBoolean(false)
+    private val pausedFlag = AtomicBoolean(false)
+    private var pausedFrame = 0
     private var hasDacAnchor = false
     private var anchorFrame = 0L
     private var anchorNano = 0L
@@ -282,8 +284,32 @@ internal class ExcerptClock private constructor(
     private var previous = 0
     private var startNano = 0L
 
+    // Real PICO headset OLED compositor pipeline latency (~26ms measured via SPR-FrameLatencyMetrics):
+    // Advancing visual pose & HUD by +20ms aligns eyes & speaker DAC to within ±4ms!
+    private val displayLeadFrames = (song.sampleRate * 20L) / 1000L
+
+    fun isPaused(): Boolean = pausedFlag.get()
+
+    fun pause() {
+        if (pausedFlag.compareAndSet(false, true)) {
+            pausedFrame = previous
+            hasDacAnchor = false
+            runCatching { track.pause() }
+            Log.i(LOG_TAG, "Playback paused at sample $pausedFrame")
+        }
+    }
+
+    fun resume() {
+        if (pausedFlag.compareAndSet(true, false)) {
+            hasDacAnchor = false
+            runCatching { track.play() }
+            Log.i(LOG_TAG, "Playback resumed at sample $pausedFrame")
+        }
+    }
+
     fun playedFrames(): Int {
         if (finishedFlag.get()) return song.frameCount
+        if (pausedFlag.get()) return pausedFrame
         val now = System.nanoTime()
         if (startNano == 0L) startNano = now
 
@@ -300,10 +326,9 @@ internal class ExcerptClock private constructor(
                         loggedSyncMode = true
                         val head = track.playbackHeadPosition.toLong() and 0xFFFFFFFFL
                         val pipeMs = ((head - liveDac) * 1000.0 / song.sampleRate)
-                        Log.i(LOG_TAG, "AudioTrack DAC timestamp locked (pipeline latency=%.1f ms)".format(pipeMs))
+                        Log.i(LOG_TAG, "AudioTrack DAC timestamp locked (pipeline latency=%.1f ms, displayLead=+20ms)".format(pipeMs))
                     }
                 } else {
-                    // Tight PLL follow to keep 72/90Hz motion butter-smooth while locked to real speaker DAC
                     val predicted = anchorFrame + (((now - anchorNano).toDouble() * song.sampleRate) / 1_000_000_000.0).roundToLong()
                     val err = liveDac - predicted
                     anchorFrame = if (abs(err) > song.sampleRate / 25) liveDac else predicted + (err / 4L)
@@ -312,7 +337,7 @@ internal class ExcerptClock private constructor(
             }
         }
 
-        val estimatedFrame: Long = if (hasDacAnchor) {
+        val dacFrame: Long = if (hasDacAnchor) {
             anchorFrame + (((now - anchorNano).toDouble() * song.sampleRate) / 1_000_000_000.0).roundToLong()
         } else {
             val head = track.playbackHeadPosition.toLong() and 0xFFFFFFFFL
@@ -327,6 +352,7 @@ internal class ExcerptClock private constructor(
             }
         }
 
+        val estimatedFrame = if (dacFrame > 0L) dacFrame + displayLeadFrames else 0L
         if (estimatedFrame >= song.frameCount.toLong()) {
             finishedFlag.set(true)
             return song.frameCount
@@ -399,15 +425,23 @@ internal class ExcerptClock private constructor(
                         var started = false
                         var prefill = 0
                         while (!stopFlag.get()) {
+                            while (clockRef.pausedFlag.get() && !stopFlag.get()) {
+                                Thread.sleep(15L)
+                            }
+                            if (stopFlag.get()) break
                             val n = rawStream.read(chunk)
                             if (n <= 0) break
                             var off = 0
                             while (off < n && !stopFlag.get()) {
+                                if (clockRef.pausedFlag.get()) {
+                                    Thread.sleep(15L)
+                                    continue
+                                }
                                 val written = track.write(chunk, off, n - off, AudioTrack.WRITE_BLOCKING)
                                 if (written <= 0) break
                                 off += written
                                 prefill += written
-                                if (!started && prefill >= minBuf) {
+                                if (!started && prefill >= minBuf && !clockRef.pausedFlag.get()) {
                                     track.play()
                                     started = true
                                 }

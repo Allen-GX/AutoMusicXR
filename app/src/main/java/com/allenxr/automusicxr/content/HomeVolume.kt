@@ -16,8 +16,12 @@ import androidx.compose.ui.unit.sp
 import com.pico.spatial.ui.design.Button
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.foundation.content.SpatialView
+import com.pico.spatial.ui.foundation.geometry.DpOffset3D
+import com.pico.spatial.ui.foundation.geometry.NormalizedPoint3D
 import com.pico.spatial.ui.foundation.layout.zOffset
 import com.pico.spatial.ui.foundation.material.backgroundMaterial
+import com.pico.spatial.ui.foundation.window.Augment
+import com.pico.spatial.ui.foundation.window.AugmentContentAlignment
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -87,6 +91,7 @@ fun HomeVolume() {
 private fun SongPanel(loading: Boolean, error: String?, onStart: () -> Unit, onCancel: () -> Unit) {
     Column(
         modifier = Modifier
+            .zOffset { 380.dp.toPx() }
             .width(780.dp)
             .height(460.dp)
             .clip(RoundedCornerShape(44.dp))
@@ -136,6 +141,7 @@ private fun RacePlayback(excerpt: Excerpt, livePhysics: JoltLiveEngine?, onStop:
     var scene by remember(excerpt) { mutableStateOf<RaceScene?>(null) }
     var sceneError by remember(excerpt) { mutableStateOf<Exception?>(null) }
     var activeClock by remember(excerpt) { mutableStateOf<ExcerptClock?>(null) }
+    var paused by remember(excerpt) { mutableStateOf(false) }
     var frameTick by remember(excerpt) { mutableIntStateOf(0) }
 
     DisposableEffect(scene) {
@@ -159,7 +165,7 @@ private fun RacePlayback(excerpt: Excerpt, livePhysics: JoltLiveEngine?, onStop:
             val engine = livePhysics
             ready.draw(engine?.poseAtFrame(0) ?: excerpt.poseAt(0), 0, excerpt)
             // Allow native SpatialPack mesh/texture uploads to settle so frame 0 renders complete PBR geometry
-            delay(650L)
+            delay(500L)
             val active = ExcerptClock.start(context, excerpt) { onStop(null) }
             clock = active
             activeClock = active
@@ -167,9 +173,11 @@ private fun RacePlayback(excerpt: Excerpt, livePhysics: JoltLiveEngine?, onStop:
             var jumpIndex = 0
             while (true) {
                 val frame = withFrameNanos { active.playedFrames() }
-                val pose = engine?.poseAtFrame(frame) ?: excerpt.poseAt(frame)
-                ready.draw(pose, frame, excerpt)
-                frameTick++
+                if (!active.isPaused()) {
+                    val pose = engine?.poseAtFrame(frame) ?: excerpt.poseAt(frame)
+                    ready.draw(pose, frame, excerpt)
+                    frameTick++
+                }
                 while (jumpIndex < excerpt.landings.size && frame >= excerpt.landings[jumpIndex]) {
                     Log.i(
                         LOG_TAG,
@@ -205,6 +213,51 @@ private fun RacePlayback(excerpt: Excerpt, livePhysics: JoltLiveEngine?, onStop:
                 sceneError = e
             }
         })
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(52.dp)
+                .zOffset { 420.dp.toPx() },
+            horizontalArrangement = Arrangement.spacedBy(18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Button(
+                modifier = Modifier.width(164.dp).height(74.dp).testTag("exit-race"),
+                onClick = {
+                    Log.i(LOG_TAG, "Playback exited")
+                    onStop(null)
+                }
+            ) { Text("退出", fontSize = 26.sp, fontWeight = FontWeight.SemiBold) }
+            Button(
+                modifier = Modifier.width(164.dp).height(74.dp).testTag("pause-race"),
+                onClick = {
+                    val c = activeClock ?: return@Button
+                    if (c.isPaused()) {
+                        c.resume()
+                        paused = false
+                    } else {
+                        c.pause()
+                        paused = true
+                    }
+                }
+            ) {
+                Text(
+                    text = if (paused) "继续" else "暂停",
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+    }
+
+    // External bottom SpatialUI Augment toolbar: floats cleanly OUTSIDE the Portal so lyrics & 3-lane HUD NEVER occlude the car!
+    Augment(
+        anchor = NormalizedPoint3D.BottomFront,
+        alignment = AugmentContentAlignment.TopCenter,
+        offset = DpOffset3D(0.dp, 16.dp, 0.dp),
+        enableMaterialBackground = false,
+        focusable = false,
+    ) {
         RhythmHudCard(
             excerpt = excerpt,
             frameProvider = {
@@ -212,18 +265,7 @@ private fun RacePlayback(excerpt: Excerpt, livePhysics: JoltLiveEngine?, onStop:
                 frameTick
                 activeClock?.playedFrames() ?: 0
             },
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 44.dp)
-                .zOffset { 420.dp.toPx() },
+            modifier = Modifier.width(960.dp).height(248.dp),
         )
-        Button(
-            modifier = Modifier.align(Alignment.TopStart).padding(52.dp)
-                .zOffset { 420.dp.toPx() }.width(200.dp).height(76.dp).testTag("exit-race"),
-            onClick = {
-                Log.i(LOG_TAG, "Playback exited")
-                onStop(null)
-            }
-        ) { Text("退出", fontSize = 28.sp, fontWeight = FontWeight.SemiBold) }
     }
 }

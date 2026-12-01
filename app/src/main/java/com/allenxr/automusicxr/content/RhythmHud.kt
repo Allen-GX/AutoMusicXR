@@ -61,9 +61,7 @@ internal fun RhythmHudCard(
 
     Box(
         modifier = modifier
-            .fillMaxWidth(0.50f)
-            .height(340.dp)
-            .clip(RoundedCornerShape(28.dp))
+            .clip(RoundedCornerShape(26.dp))
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val frame = frameProvider()
@@ -72,7 +70,7 @@ internal fun RhythmHudCard(
             val w = size.width
             val h = size.height
             if (w <= 1f || h <= 1f) return@Canvas
-            val u = (h / 340f).coerceAtLeast(1f)
+            val u = (h / 248f).coerceAtLeast(0.90f)
 
             val lastMark = excerpt.latestMark(frame)
             val sinceMark = if (lastMark != null) ((frame - lastMark.sample).coerceAtLeast(0)) / sr else 5f
@@ -96,27 +94,27 @@ internal fun RhythmHudCard(
                 else -> Color(0xFFE879F9)
             }
 
-            // Deep obsidian translucent card backdrop + sharp Beat Saber strobe flash border on every Mark!
+            // Sunlit deep-azure translucent glass toolbar backdrop + crisp Mark pulse border
             drawRoundRect(
-                color = Color(0xE8040712),
+                color = Color(0xE60B1E38),
                 topLeft = Offset.Zero,
                 size = Size(w, h),
-                cornerRadius = CornerRadius(28f * u, 28f * u),
+                cornerRadius = CornerRadius(26f * u, 26f * u),
             )
             if (markAlpha > 0.08f) {
                 drawRoundRect(
-                    color = fxColor.copy(alpha = 0.24f * markAlpha * markAlpha),
+                    color = fxColor.copy(alpha = 0.22f * markAlpha * markAlpha),
                     topLeft = Offset.Zero,
                     size = Size(w, h),
-                    cornerRadius = CornerRadius(28f * u, 28f * u),
+                    cornerRadius = CornerRadius(26f * u, 26f * u),
                 )
             }
             drawRoundRect(
-                color = if (markAlpha > 0.12f) fxColor.copy(alpha = 0.35f + 0.65f * markAlpha) else Color(0x3822EEFF),
+                color = if (markAlpha > 0.12f) fxColor.copy(alpha = 0.40f + 0.60f * markAlpha) else Color(0x7038BDF8),
                 topLeft = Offset(3f * u, 3f * u),
                 size = Size(w - 6f * u, h - 6f * u),
-                cornerRadius = CornerRadius(25f * u, 25f * u),
-                style = Stroke(width = (2.2f + 6.5f * markAlpha) * u),
+                cornerRadius = CornerRadius(23f * u, 23f * u),
+                style = Stroke(width = (2.4f + 5.5f * markAlpha) * u),
             )
 
             // Layout inside 50%-width x 340dp card (fully proportional to actual high-DPI canvas px):

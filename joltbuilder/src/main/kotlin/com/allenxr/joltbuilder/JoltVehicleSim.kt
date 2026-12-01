@@ -32,6 +32,13 @@ data class CarState(
     }
 }
 
+data class WorldSnapshot(
+    val bytes: ByteArray,
+    val barrelRollDir: Int,
+    val barrelRollAccum: Float,
+    val airFrames: Int,
+)
+
 /**
  * Shared deterministic 120 Hz Jolt Physics 4.3.0 motorsport vehicle simulation.
  * Identical physics parameters run in BOTH:
@@ -73,6 +80,9 @@ class JoltVehicleWorld(
     private val controller: WheeledVehicleController
     val boostZones = ArrayList<BoostZone>(initialBoostZones)
     private var prevVel = initialVel
+    private var barrelRollDir = 0
+    private var barrelRollAccum = 0f
+    private var airFrames = 0
 
     init {
         phys.init(4096, 0, 8192, 4096, bpMap, bpFilter, pairFilter)
@@ -218,18 +228,21 @@ class JoltVehicleWorld(
         }
     }
 
-    fun saveStateBytes(): ByteArray {
+    fun saveSnapshot(): WorldSnapshot {
         val rec = StateRecorderImpl()
         phys.saveState(rec)
-        return rec.data
+        return WorldSnapshot(rec.data, barrelRollDir, barrelRollAccum, airFrames)
     }
 
-    fun restoreStateBytes(bytes: ByteArray) {
+    fun restoreSnapshot(snap: WorldSnapshot) {
         val rec = StateRecorderImpl()
-        rec.writeBytes(bytes)
+        rec.writeBytes(snap.bytes)
         check(phys.restoreState(rec)) { "Jolt restoreState failed" }
         val v = carBody.linearVelocity
         prevVel = V3(v.x, v.y, v.z)
+        barrelRollDir = snap.barrelRollDir
+        barrelRollAccum = snap.barrelRollAccum
+        airFrames = snap.airFrames
     }
 
     /** Step 1/120s of PURE Press-Forward Jolt physics. Returns collision impulse delta (m/s). */
@@ -242,7 +255,6 @@ class JoltVehicleWorld(
         val vBefore = carBody.linearVelocity
         val spdNow = sqrt(vBefore.x * vBefore.x + vBefore.y * vBefore.y + vBefore.z * vBefore.z)
         // Real supercar quadratic aerodynamic drag (Cd * A * 0.5 * rho * v^2):
-        // Naturally caps sustained top speed around 58-65 m/s (210-235 km/h) so speed NEVER runs away to 113 m/s!
         if (spdNow > 32f) {
             val excess = spdNow - 32f
             val dragDecel = (0.0085f * excess * excess).coerceAtMost(24f)
@@ -255,17 +267,33 @@ class JoltVehicleWorld(
         val frontGrounded = vehicle.getWheel(0).hasContact() || vehicle.getWheel(1).hasContact()
         val rearGrounded = vehicle.getWheel(2).hasContact() || vehicle.getWheel(3).hasContact()
         val grounded = (0..3).count { vehicle.getWheel(it).hasContact() }
+        if (grounded == 0) airFrames++ else airFrames = 0
+
+        // Trigger corkscrew barrel roll when crossing a twisted barrel-roll exit lip!
+        val px = pBefore.x().toFloat(); val py = pBefore.y().toFloat(); val pz = pBefore.z().toFloat()
+        var activeBoost: BoostZone? = null
+        if (grounded > 0) {
+            for (i in boostZones.indices) {
+                val bz = boostZones[i]
+                if (px in bz.minX..bz.maxX && py in bz.minY..bz.maxY && pz in bz.minZ..bz.maxZ) {
+                    activeBoost = bz
+                    if (abs(bz.rollKick) > 0.5f && barrelRollDir == 0) {
+                        // Right-hand rule: ramp rollSign > 0 tilts right UP -> negative wFwd!
+                        barrelRollDir = if (bz.rollKick > 0f) -1 else 1
+                        barrelRollAccum = 0f
+                    }
+                    break
+                }
+            }
+        }
 
         if (!frontGrounded || grounded == 0) {
-            // Real motorsport rear-wing aerodynamic pitch & roll stabilization in mid-air AND at ramp-lip launch:
-            // Prevents front-wheels-off / rear-wheels-on ramp-lip nose-dive slaps (-30°),
-            // while leaving gravity parabola & mid-air yaw spin 100% untouched!
+            // Real motorsport rear-wing aerodynamic pitch & roll stabilization (with intentional 360° corkscrew barrel-roll!).
             val spd = spdNow
             if (spd > 15f) {
                 val st = readState()
                 val f = st.forward()
                 val q = carBody.rotation
-                // Right & Up axes of car in world space
                 val rx = 1f - 2f * (q.y * q.y + q.z * q.z)
                 val ry = 2f * (q.x * q.y + q.w * q.z)
                 val rz = 2f * (q.x * q.z - q.w * q.y)
@@ -276,17 +304,27 @@ class JoltVehicleWorld(
                 val targetPitch = atan2(vBefore.y, vh).coerceIn(-0.42f, 0.35f)
                 val curPitch = asin(f.y.coerceIn(-0.99f, 0.99f))
                 val pitchErr = targetPitch - curPitch
-                // Right-hand rule: F x R = (0,0,-1) x (1,0,0) = (0,-1,0) = -U,
-                // so +tauRoll around F tilts +right DOWN; thus ry > 0 needs +rollErr!
-                val rollErr = atan2(ry, max(0.2f, uy))
                 val w = carBody.angularVelocity
                 val wRight = w.x * rx + w.y * ry + w.z * rz
                 val wFwd = w.x * f.x + w.y * f.y + w.z * f.z
-                // Right-hand rule: +pitch around car's +right tilts nose (-Z) UP (+Y)
                 val tauPitch = (pitchErr * 6400f - wRight * 2400f).coerceIn(-12000f, 12000f)
-                // Right-hand rule: +roll around car's +forward (-Z) tilts +right DOWN (-U)
-                val tauRoll = (rollErr * 5200f - wFwd * 1950f).coerceIn(-9500f, 9500f)
-                // Vertical aero tailfin gently damps excessive yaw spin after mid-air bumper strikes
+
+                val tauRoll = if (barrelRollDir != 0 && airFrames >= 8) {
+                    barrelRollAccum += (wFwd * barrelRollDir) * DT
+                    if (barrelRollAccum < 4.55f) {
+                        // Crisp 360° mid-air barrel roll (~5.85 rad/s -> full upside-down -1.00, snaps dead-level 0 rad/s before touchdown!)
+                        val targetRate = barrelRollDir * 5.85f
+                        ((targetRate - wFwd) * 4400f).coerceIn(-16500f, 16500f)
+                    } else {
+                        // Final 100° of the 360° roll: strong damping catches 0° upright with near-zero residual roll rate!
+                        val rollErr = atan2(ry, max(0.2f, uy))
+                        (rollErr * 9400f - wFwd * 3400f).coerceIn(-16000f, 16000f)
+                    }
+                } else {
+                    val rollErr = atan2(ry, max(0.2f, uy))
+                    (rollErr * 5200f - wFwd * 1950f).coerceIn(-9500f, 9500f)
+                }
+
                 val wUp = w.x * ux + w.y * uy + w.z * uz
                 val tauYawDamp = (-wUp * 1150f).coerceIn(-4500f, 4500f)
                 val tx = rx * tauPitch + f.x * tauRoll + ux * tauYawDamp
@@ -296,20 +334,18 @@ class JoltVehicleWorld(
             }
         }
         if (frontGrounded && rearGrounded) {
-            val px = pBefore.x().toFloat(); val py = pBefore.y().toFloat(); val pz = pBefore.z().toFloat()
-            val spd = sqrt(vBefore.x * vBefore.x + vBefore.y * vBefore.y + vBefore.z * vBefore.z)
-            for (i in boostZones.indices) {
-                val bz = boostZones[i]
-                if (px in bz.minX..bz.maxX && py in bz.minY..bz.maxY && pz in bz.minZ..bz.maxZ) {
-                    if (spd < bz.targetSpeed) {
-                        val dv = min(bz.accel * DT, bz.targetSpeed - spd)
-                        bi.addImpulse(carBody.id, Vec3(bz.dirX * dv * 1180f, bz.dirY * dv * 1180f, bz.dirZ * dv * 1180f))
-                    }
-                    break
+            val spd = spdNow
+            activeBoost?.let { bz ->
+                if (spd < bz.targetSpeed) {
+                    val dv = min(bz.accel * DT, bz.targetSpeed - spd)
+                    bi.addImpulse(carBody.id, Vec3(bz.dirX * dv * 1180f, bz.dirY * dv * 1180f, bz.dirZ * dv * 1180f))
                 }
             }
-            // Natural motorsport tire caster alignment + Porsche PDCC active hydraulic roll damping on landing
             val st = readState()
+            if (barrelRollDir != 0 && barrelRollAccum > 3.5f && st.upY() > 0.72f) {
+                barrelRollDir = 0
+                barrelRollAccum = 0f
+            }
             val align = st.fwdAlign()
             val w = carBody.angularVelocity
             val f = st.forward()
@@ -320,10 +356,12 @@ class JoltVehicleWorld(
                 val slip = wrapPi(vyaw - cyaw)
                 tauY += (-slip * 19500f - w.y * 6500f).coerceIn(-30000f, 30000f)
             }
-            // Active hydraulic roll-bar damper prevents high-speed jump-landing bounce/rollover
-            val wFwd = w.x * f.x + w.y * f.y + w.z * f.z
-            val tauRollDamp = (-wFwd * 2400f).coerceIn(-8000f, 8000f)
-            tauX += f.x * tauRollDamp; tauY += f.y * tauRollDamp; tauZ += f.z * tauRollDamp
+            // Don't fight the barrel-roll lip twist if currently launching off a corkscrew ramp!
+            if (barrelRollDir == 0) {
+                val wFwd = w.x * f.x + w.y * f.y + w.z * f.z
+                val tauRollDamp = (-wFwd * 2400f).coerceIn(-8000f, 8000f)
+                tauX += f.x * tauRollDamp; tauY += f.y * tauRollDamp; tauZ += f.z * tauRollDamp
+            }
             bi.addAngularImpulse(carBody.id, Vec3(tauX * DT, tauY * DT, tauZ * DT))
         }
 

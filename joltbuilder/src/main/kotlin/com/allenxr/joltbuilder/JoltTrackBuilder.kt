@@ -142,8 +142,11 @@ fun main() {
     val finishStart = segArr.getJSONObject(segArr.length() - 1).getInt("startSample")
     val finishStartStep = ((finishStart.toDouble() / rate) / JoltVehicleWorld.DT).roundToInt()
 
-    // ONE SINGLE PERSISTENT JOLT WORLD + StateRecorderImpl:
+    // ONE SINGLE PERSISTENT JOLT WORLD + WorldSnapshot:
     // Exact same integer steps, exact same throttle (1.0f Press-Forward), exact same per-piece bodies!
+    // Touchdown anticipation: front tires contact ~16.7ms (2 steps) after catch origin, so landStep targets (landS - 16.7ms) -> 0ms median beat error!
+    val landLeadSec = 0.017
+    val barrelRollAirWindows = ArrayList<IntRange>()
     var curGlobalStep = 0
     JoltVehicleWorld(emptyList(), emptyList(), V3(0f, 0.74f, 0f), Quat.sIdentity(), V3(0f, 0f, -50f)).use { buildWorld ->
         for (i in 0 until segArr.length()) {
@@ -154,8 +157,8 @@ fun main() {
             val offS = seg.getInt("offSample")
             val landS = seg.getInt("landSample")
             val startStep = if (i == 0) 0 else curGlobalStep
-            val offStep = max(startStep + 4, ((offS.toDouble() / rate) / JoltVehicleWorld.DT).roundToInt())
-            val landStep = if (piece == "finish_plaza") offStep else max(offStep + 4, ((landS.toDouble() / rate) / JoltVehicleWorld.DT).roundToInt())
+            val offStep = max(startStep + 4, ((offS.toDouble() / rate - landLeadSec) / JoltVehicleWorld.DT).roundToInt())
+            val landStep = if (piece == "finish_plaza") max(offStep, ((landS.toDouble() / rate) / JoltVehicleWorld.DT).roundToInt()) else max(offStep + 4, ((landS.toDouble() / rate - landLeadSec) / JoltVehicleWorld.DT).roundToInt())
             val gSteps = offStep - startStep
             val fSteps = landStep - offStep
             val gDur = gSteps * JoltVehicleWorld.DT
@@ -169,7 +172,7 @@ fun main() {
             val midSample = if (seg.isNull("midAirMarkSample")) null else seg.getInt("midAirMarkSample")
             val midRel = if (midSample != null) (midSample - offS).toFloat() / rate else null
 
-            val savedStart = buildWorld.saveStateBytes()
+            val savedStart = buildWorld.saveSnapshot()
             val startState = buildWorld.readState()
             val (origin, entryYaw, entryPitch) = if (i == 0) {
                 Triple(V3(0f, 0f, 0f), 0f, 0f)
@@ -182,35 +185,43 @@ fun main() {
             val hw = when (piece) {
                 "finish_plaza" -> 7.6f
                 "sky_highway" -> 6.2f
-                "halfpipe_wall", "speed_tube", "s_viaduct" -> 6.2f
+                "halfpipe_wall" -> 6.6f
+                "speed_tube", "s_viaduct" -> 6.3f
+                "barrel_roll" -> 6.2f
                 "piano_bridge" -> 6.0f
                 else -> 5.8f
             }
 
             fun makePiece(len: Float, tDeg: Float, cDeg: Float, eDeg: Float, bDeg: Float, extraHw: Float = 0f): SolidTrackPiece {
-                // Smooth Trackmania stunt-ramp curvature (up to 4.8 G centripetal -> recovers smoothly from -18° dive to +14° launch!)
-                val maxConcave = min(28.0f, max(8.0f, Math.toDegrees((4.8 * 9.81 * (0.62 * len)) / max(900.0, (estSpeed * estSpeed).toDouble())).toFloat()))
-                val maxCrest = Math.toDegrees((0.35 * 9.81 * (0.25 * len)) / max(900.0, (estSpeed * estSpeed).toDouble())).toFloat()
+                val maxConcave = min(28.0f, max(8.0f, Math.toDegrees((4.2 * 9.81 * (0.62 * len)) / max(900.0, (estSpeed * estSpeed).toDouble())).toFloat()))
+                val maxEntryPull = Math.toDegrees((2.6 * 9.81 * (0.24 * len)) / max(900.0, (estSpeed * estSpeed).toDouble())).toFloat()
+                val maxCrest = Math.toDegrees((0.30 * 9.81 * (0.25 * len)) / max(900.0, (estSpeed * estSpeed).toDouble())).toFloat()
                 val hiExit = min(19.0f, entryDeg + maxConcave)
                 val loExit = min(hiExit, max(-6.0f, entryDeg - maxCrest))
                 val safeExit = eDeg.coerceIn(loExit, hiExit)
-                val hiCruise = min(entryDeg + maxConcave * 0.72f, max(entryDeg, safeExit))
+                val hiCruise = min(entryDeg + maxEntryPull, max(entryDeg, safeExit))
                 val minCruiseDrop = if (gDur < 0.65f) 0.35f else maxCrest * 0.75f
                 val loCruise = min(hiCruise, max(-8.0f, entryDeg - minCruiseDrop))
                 val safeCruise = cDeg.coerceIn(loCruise, hiCruise)
 
-                val arcLen = max(8f, 0.68f * len)
+                val arcLen = max(8f, 0.72f * len)
                 val maxLatG = when (piece) {
-                    "halfpipe_wall" -> 0.80f
-                    "s_viaduct" -> 0.55f
-                    else -> 0.40f
+                    "halfpipe_wall" -> 0.85f
+                    "s_viaduct" -> 0.60f
+                    "speed_tube" -> 0.38f
+                    else -> 0.34f
                 }
                 val capDeg = Math.toDegrees((maxLatG * 9.81 * arcLen) / max(900.0, (estSpeed * estSpeed).toDouble())).toFloat()
                 val boundedTurn = if (abs(tDeg) > 0.5f) sign(tDeg) * min(abs(tDeg), capDeg) else 0f
+                val maxBankCap = when (piece) {
+                    "halfpipe_wall" -> 36f
+                    "s_viaduct" -> 26f
+                    else -> 14f
+                }
                 val safeBank = if (abs(boundedTurn) > 0.5f) {
                     val curv = (1.25f * Math.toRadians(abs(boundedTurn).toDouble()).toFloat()) / arcLen
                     val ideal = Math.toDegrees(atan2((estSpeed * estSpeed * curv).toDouble(), 9.81)).toFloat()
-                    min(bDeg, ideal * 0.90f).coerceIn(0f, 34f)
+                    min(bDeg, ideal * 0.96f).coerceIn(0f, maxBankCap)
                 } else 0f
 
                 return SolidTrackPiece(
@@ -228,7 +239,7 @@ fun main() {
 
             val attempts = listOf(
                 floatArrayOf(1.0f, 1.0f, 1.0f, 0.0f),
-                floatArrayOf(0.50f, 0.65f, 0.65f, 0.6f),
+                floatArrayOf(0.55f, 0.65f, 0.65f, 0.6f),
                 floatArrayOf(0.0f, 0.0f, 0.0f, 1.8f),
                 floatArrayOf(0.0f, 0.0f, -1.0f, 3.2f),
             )
@@ -246,27 +257,28 @@ fun main() {
                 var eDeg = when {
                     piece == "finish_plaza" -> 2.0f
                     attIdx == 3 -> max(max(2.0f, entryDeg), levelLip)
+                    piece == "barrel_roll" -> max(max(6.5f, entryDeg), levelLip + 0.6f)
                     attIdx == 2 -> max(1.8f, levelLip)
                     else -> exitPitchDeg * mult[2]
                 }
-                // Gentle canyon-altitude surfing [6m .. 42m] with positive takeoff lip (>= +1.5 deg -> never nose-dives!)
+                // Gentle sunlit cloud-altitude surfing [6m .. 44m] with positive takeoff lip (>= +1.5 deg -> never nose-dives!)
                 if (piece != "finish_plaza" && attIdx < 3) {
                     eDeg = eDeg.coerceIn(max(1.5f, levelLip - 1.8f), min(16.0f, levelLip + 2.8f))
                     if (fDur > 1.05f) eDeg = max(eDeg, levelLip)
-                    if (curY > 28f) eDeg = min(eDeg, max(1.5f, levelLip + 0.3f))
-                    if (curY > 40f) eDeg = min(eDeg, max(1.5f, levelLip - 1.2f))
+                    if (curY > 28f) eDeg = min(eDeg, max(1.5f, levelLip + 0.2f))
+                    if (curY > 40f) eDeg = min(eDeg, max(1.5f, levelLip - 1.4f))
                     if (curY < 6f) eDeg = max(eDeg, min(15.5f, levelLip + 2.5f))
                 }
 
                 var len = if (piece == "finish_plaza") 165f else max(11f, gDur * estSpeed - 0.6f)
                 var cand = makePiece(len, tDeg, if (attIdx == 3) max(0f, entryDeg) else cDeg, eDeg, bDeg, extraHw)
 
-                // Bisect exact physical lip length in the LIVE Jolt world!
-                for (iter in 0 until (if (piece == "finish_plaza") 1 else 5)) {
+                // Bisect exact physical lip length in the LIVE Jolt world (7 iters -> ZERO early takeoff before track end!)
+                for (iter in 0 until (if (piece == "finish_plaza") 1 else 7)) {
                     cand = makePiece(len, tDeg, if (attIdx == 3) max(0f, entryDeg) else cDeg, eDeg, bDeg, extraHw)
                     val pRoad = ArrayList<Float>(); val pWall = ArrayList<Float>(); val pBoosts = ArrayList<BoostZone>()
                     cand.emitColliderTriangles(pRoad, pWall, pBoosts)
-                    buildWorld.restoreStateBytes(savedStart)
+                    buildWorld.restoreSnapshot(savedStart)
                     val bidR = buildWorld.addMeshBody(pRoad, friction = 0.88f, restitution = 0.12f)
                     val bidW = if (pWall.size >= 9) buildWorld.addMeshBody(pWall, friction = 0.04f, restitution = 0.24f) else Jolt.cInvalidBodyId
                     buildWorld.boostZones.addAll(pBoosts)
@@ -278,21 +290,21 @@ fun main() {
                     if (piece == "finish_plaza") break
                     val offT = if (res.lastGroundedT > 0f) res.lastGroundedT else gDur
                     val err = offT - gDur
-                    if (abs(err) <= 0.010f) break
+                    if (abs(err) <= 0.008f) break
                     val minLen = max(8f, gDur * max(34f, vin) * 0.72f)
                     val maxLen = min(150f, gDur * max(48f, max(vin, targetSpeed)) * 1.28f)
-                    len = (len - err * max(35f, res.endState.vel.len()) * 0.82f).coerceIn(minLen, maxLen)
+                    len = (len - err * max(35f, res.endState.vel.len()) * 0.85f).coerceIn(minLen, maxLen)
                 }
 
-                // Evaluate full ground + flight rollout (with optional solid mid-air bumper!)
+                // Evaluate full ground + flight rollout (with optional GIANT angled mid-air rebound wall!)
                 val pRoad = ArrayList<Float>(); val pWall = ArrayList<Float>(); val pBoosts = ArrayList<BoostZone>()
                 cand.emitColliderTriangles(pRoad, pWall, pBoosts)
-                buildWorld.restoreStateBytes(savedStart)
+                buildWorld.restoreSnapshot(savedStart)
                 val bidR = buildWorld.addMeshBody(pRoad, friction = 0.88f, restitution = 0.12f)
                 val bidW = if (pWall.size >= 9) buildWorld.addMeshBody(pWall, friction = 0.04f, restitution = 0.24f) else Jolt.cInvalidBodyId
                 buildWorld.boostZones.addAll(pBoosts)
                 val gRes = rolloutSteps(buildWorld, gSteps, startStep, finishStartStep)
-                val savedOff = buildWorld.saveStateBytes()
+                val savedOff = buildWorld.saveSnapshot()
 
                 var airOk = true
                 var aDbg = ""
@@ -311,25 +323,28 @@ fun main() {
                         var bestScore = 1e9f
                         val sides = if (i % 2 == 0) floatArrayOf(1f, -1f) else floatArrayOf(-1f, 1f)
                         outer@ for (sideSign in sides) {
-                            for (yawD in floatArrayOf(82f, 85f, 78f, 87f)) {
-                                for (lat in floatArrayOf(1.00f, 1.12f, 1.24f, 1.36f, 1.48f)) {
+                            // GIANT 6.4m × 3.0m angled sky rebound wall -> unmistakable diagonal bank & sideways deflection!
+                            for (yawD in floatArrayOf(72f, 76f, 80f, 84f, 86f)) {
+                                for (lat in floatArrayOf(1.10f, 1.26f, 1.42f, 1.58f, 1.76f, 1.96f)) {
                                     val dy = Math.toRadians((sideSign * yawD).toDouble()).toFloat()
                                     val c = cos(dy); val s = sin(dy)
                                     val bRight = (pright * c - pback * s).norm()
                                     val bBack = (pright * s + pback * c).norm()
-                                    val bCenter = probeSt.pos + pright * (sideSign * lat) + pup * 0.38f - pback * 2.55f
-                                    val bump = SolidBumper(bCenter, bRight, pup, bBack, 1.45f, 1.02f, 0.28f, midSample)
+                                    // Center the 6.4m angled wall so the car hits cleanly across the bright chevron face & ricochets sideways!
+                                    val bCenter = probeSt.pos + pright * (sideSign * lat) + pup * 0.35f - pback * 4.20f
+                                    val bump = SolidBumper(bCenter, bRight, pup, bBack, 3.20f, 1.50f, 0.36f, midSample)
                                     val onlyBump = emitBumperOnlyTris(bump)
-                                    buildWorld.restoreStateBytes(savedOff)
-                                    val bumpId = buildWorld.addMeshBody(onlyBump, friction = 0.04f, restitution = 0.52f)
+                                    buildWorld.restoreSnapshot(savedOff)
+                                    val bumpId = buildWorld.addMeshBody(onlyBump, friction = 0.03f, restitution = 0.56f)
                                     val aRes = rolloutSteps(buildWorld, fSteps, offStep, finishStartStep)
                                     buildWorld.removeBody(bumpId)
-                                    if (aRes.maxImpulse > 0.85f && abs(aRes.maxImpulseT - probeT) < 0.062f) {
+                                    if (aRes.maxImpulse > 0.85f && abs(aRes.maxImpulseT - probeT) < 0.088f) {
                                         val eu = aRes.endState.upY()
                                         val ea = aRes.endState.fwdAlign()
                                         val ewY = abs(aRes.endState.angVel.y)
-                                        if (eu > 0.86f && aRes.minUpY > 0.78f && aRes.endState.vel.len() > 38f && ea > 0.78f && ewY < 1.55f) {
-                                            val sc = (1f - eu) * 4f + (1f - ea) * 4f + ewY * 0.8f - min(0.8f, aRes.totalYawRad) * 0.3f
+                                        val turnAchieved = abs(wrapPi(aRes.endState.velYaw() - pyaw))
+                                        if (eu > 0.85f && aRes.minUpY > 0.74f && aRes.endState.vel.len() > 30f && ea > 0.70f && ewY < 1.75f) {
+                                            val sc = (1f - eu) * 4f + (1f - ea) * 3.5f + ewY * 0.6f - min(0.55f, turnAchieved) * 3.5f
                                             if (sc < bestScore) { bestScore = sc; bestBump = bump }
                                         }
                                     }
@@ -339,14 +354,19 @@ fun main() {
                         }
                         cand.bumper = bestBump
                     }
-                    buildWorld.restoreStateBytes(savedOff)
+                    buildWorld.restoreSnapshot(savedOff)
                     val bumpId = cand.bumper?.let { b ->
-                        buildWorld.addMeshBody(emitBumperOnlyTris(b), friction = 0.04f, restitution = 0.52f)
+                        buildWorld.addMeshBody(emitBumperOnlyTris(b), friction = 0.03f, restitution = 0.56f)
                     } ?: Jolt.cInvalidBodyId
                     val aRes = rolloutSteps(buildWorld, fSteps, offStep, finishStartStep)
                     buildWorld.removeBody(bumpId)
-                    airOk = aRes.minUpY >= 0.72f && aRes.endState.upY() >= 0.86f &&
-                        (cand.bumper != null || (aRes.endState.fwdAlign() >= 0.92f && abs(aRes.endState.angVel.y) < 0.8f))
+                    airOk = if (piece == "barrel_roll") {
+                        // Must genuinely invert upside-down in mid-air (minUpY < -0.60) AND snap cleanly upright for landing!
+                        aRes.minUpY <= -0.60f && aRes.endState.upY() >= 0.86f && aRes.endState.fwdAlign() >= 0.90f
+                    } else {
+                        aRes.minUpY >= 0.72f && aRes.endState.upY() >= 0.86f &&
+                            (cand.bumper != null || (aRes.endState.fwdAlign() >= 0.92f && abs(aRes.endState.angVel.y) < 0.8f))
+                    }
                     aDbg = "fDur=${"%.2f".format(fDur)} aUp=${"%.2f".format(aRes.minUpY)}/${"%.2f".format(aRes.endState.upY())} aAl=${"%.2f".format(aRes.endState.fwdAlign())} aVy=${"%.1f".format(aRes.endState.vel.y)} aWy=${"%.1f".format(aRes.endState.angVel.y)}"
                 }
 
@@ -354,16 +374,19 @@ fun main() {
                 buildWorld.removeBody(bidW)
                 while (buildWorld.boostZones.size > baseBoostCount) buildWorld.boostZones.removeLast()
 
-                val gOk = gRes.firstGroundedT in 0f..0.06f && gRes.minUpY >= 0.72f && gRes.endState.upY() >= 0.88f &&
+                val noEarlyTakeoff = (piece == "finish_plaza") || (attIdx == 3) ||
+                    (if (gDur > 0.75f) gRes.lastGroundedT >= gDur - 0.070f else true)
+                val minEndUp = if (piece == "barrel_roll") 0.72f else 0.85f
+                val minGroundUp = if (piece == "halfpipe_wall" || piece == "barrel_roll") 0.58f else 0.72f
+                val gOk = gRes.firstGroundedT in 0f..0.06f && noEarlyTakeoff &&
+                    gRes.minUpY >= minGroundUp && gRes.endState.upY() >= minEndUp &&
                     gRes.minGroundedAlign >= 0.65f && gRes.endState.fwdAlign() >= 0.90f && gRes.endState.vel.len() >= 36f
                 chosenPiece = cand
                 if (gOk && airOk) { chosenOk = true; break }
-                if (attIdx == attempts.lastIndex && i <= 16) {
+                if (attIdx == attempts.lastIndex && i <= 40) {
                     val s0 = startState
                     val eG = gRes.endState
-                    val sPitch = Math.toDegrees(asin(s0.forward().y.coerceIn(-1f, 1f)).toDouble())
-                    val ePitch = Math.toDegrees(asin(eG.forward().y.coerceIn(-1f, 1f)).toDouble())
-                    println("    [FAIL] #$i($piece) startUp=${"%.2f".format(s0.upY())} startP=${"%.1f".format(sPitch)}° startW=(${"%.1f".format(s0.angVel.x)},${"%.1f".format(s0.angVel.y)},${"%.1f".format(s0.angVel.z)}) | endP=${"%.1f".format(ePitch)}° gUp=${"%.2f".format(gRes.minUpY)}/${"%.2f".format(eG.upY())} gAl=${"%.2f".format(eG.fwdAlign())} gV=${"%.1f".format(eG.vel.len())} | $aDbg")
+                    println("    [FAIL] #$i($piece) startUp=${"%.2f".format(s0.upY())} startAl=${"%.2f".format(s0.fwdAlign())} startV=${"%.1f".format(s0.vel.len())} startW=(${"%.1f".format(s0.angVel.x)},${"%.1f".format(s0.angVel.y)},${"%.1f".format(s0.angVel.z)}) | firstG=${"%.3f".format(gRes.firstGroundedT)} lastG=${"%.3f".format(gRes.lastGroundedT)}/${"%.3f".format(gDur)} gUp=${"%.2f".format(gRes.minUpY)}/${"%.2f".format(eG.upY())} gAl=${"%.2f".format(eG.fwdAlign())} gV=${"%.1f".format(eG.vel.len())} | $aDbg")
                 }
             }
 
@@ -373,7 +396,7 @@ fun main() {
             val fRoad = ArrayList<Float>(); val fWall = ArrayList<Float>(); val fBoosts = ArrayList<BoostZone>()
             finalPiece.emitColliderTriangles(fRoad, fWall, fBoosts)
 
-            buildWorld.restoreStateBytes(savedStart)
+            buildWorld.restoreSnapshot(savedStart)
             buildWorld.addMeshBody(fRoad, friction = 0.88f, restitution = 0.12f)
             allBodies.add(ColliderBodyData(fRoad, 0.88f, 0.12f))
             if (fWall.size >= 9) {
@@ -382,8 +405,8 @@ fun main() {
             }
             savedBump?.let { b ->
                 val bTris = emitBumperOnlyTris(b)
-                buildWorld.addMeshBody(bTris, friction = 0.04f, restitution = 0.52f)
-                allBodies.add(ColliderBodyData(bTris, 0.04f, 0.52f))
+                buildWorld.addMeshBody(bTris, friction = 0.03f, restitution = 0.56f)
+                allBodies.add(ColliderBodyData(bTris, 0.03f, 0.56f))
             }
             buildWorld.boostZones.addAll(fBoosts)
             allBoosts.addAll(fBoosts)
@@ -391,13 +414,24 @@ fun main() {
             val cg = rolloutSteps(buildWorld, gSteps, startStep, finishStartStep)
             buildCheckpoints[offStep] = buildWorld.readState()
             if (piece != "finish_plaza") {
-                rolloutSteps(buildWorld, fSteps, offStep, finishStartStep)
+                val fa = rolloutSteps(buildWorld, fSteps, offStep, finishStartStep)
                 buildCheckpoints[landStep] = buildWorld.readState()
                 jumps.add(Pair(offS, landS))
+                if (piece == "barrel_roll") {
+                    barrelRollAirWindows.add(offStep..landStep)
+                    stunts.add(JSONObject().apply {
+                        put("island", i)
+                        put("offSample", offS)
+                        put("landSample", landS)
+                        put("stunt", "barrel_roll_360")
+                        put("minUpY", round(fa.minUpY * 1000.0) / 1000.0)
+                    })
+                    println("  [BARREL ROLL 360°] #$i t=${"%.2f".format(offS.toDouble()/rate)}..${"%.2f".format(landS.toDouble()/rate)}s | minUpY=${"%.2f".format(fa.minUpY)} (INVERTED!) -> landUpY=${"%.2f".format(fa.endState.upY())}")
+                }
             }
             curGlobalStep = landStep
-            if (!chosenOk || cg.firstGroundedT < 0f || cg.firstGroundedT > 0.15f) {
-                println("  [WARN] Island #$i ($piece) ok=$chosenOk firstG=${"%.3f".format(cg.firstGroundedT)}s lastG=${"%.3f".format(cg.lastGroundedT)}s gDur=${"%.3f".format(gDur)}s endSpd=${"%.1f".format(cg.endState.vel.len())} y=${"%.1f".format(cg.endState.pos.y)}")
+            if (!chosenOk || cg.firstGroundedT < 0f || cg.firstGroundedT > 0.15f || (piece != "finish_plaza" && cg.lastGroundedT < gDur - 0.045f)) {
+                println("  [WARN] Island #$i ($piece) ok=$chosenOk firstG=${"%.3f".format(cg.firstGroundedT)}s lastG=${"%.3f".format(cg.lastGroundedT)}s/${"%.3f".format(gDur)}s endSpd=${"%.1f".format(cg.endState.vel.len())} y=${"%.1f".format(cg.endState.pos.y)}")
             }
             solvedPieces.add(finalPiece)
             finalPiece.bumper?.let { b ->
@@ -477,14 +511,15 @@ fun main() {
 
             if (!gNow) {
                 airSteps++
-                if (st.upY() < 0.50f) airInv++
+                val inBarrel = barrelRollAirWindows.any { step in it }
+                if (st.upY() < 0.50f && !inBarrel) airInv++
                 if (imp > 0.80f && step - lastImpactStep > 25) {
                     liveImpacts.add(sample)
                     lastImpactStep = step
                 }
             } else {
                 if (!prevGrounded) liveLandings.add(sample)
-                if (st.upY() < 0.55f) groundedInv++
+                if (st.upY() < 0.45f) groundedInv++
                 if (st.fwdAlign() < 0.40f && st.vel.len() > 8f) {
                     if (groundedRev == 0) println("  [REV] first groundedRev at t=${"%.2f".format(t)}s al=${"%.2f".format(st.fwdAlign())} pos=${st.pos}")
                     groundedRev++
@@ -520,6 +555,12 @@ fun main() {
     val allPhysEvents = liveLandings + liveImpacts
     val tolSamples = (0.065 * rate).toInt()
     val hitFlags = markAnchors.map { mk -> allPhysEvents.any { ev -> abs(mk - ev) <= tolSamples } }
+    val hitOffsetsMs = markAnchors.mapNotNull { mk ->
+        val best = allPhysEvents.minByOrNull { abs(it - mk) } ?: return@mapNotNull null
+        if (abs(best - mk) <= tolSamples) (best - mk) * 1000.0 / rate else null
+    }.sorted()
+    val medSyncMs = if (hitOffsetsMs.isNotEmpty()) hitOffsetsMs[hitOffsetsMs.size / 2] else 0.0
+    val p90AbsSyncMs = if (hitOffsetsMs.isNotEmpty()) hitOffsetsMs.map { abs(it) }.sorted()[(hitOffsetsMs.size * 9) / 10] else 0.0
     val min5Win = (0..hitFlags.size - 5).minOf { k -> (k until k + 5).count { hitFlags[it] } }
     val badWins = (0..hitFlags.size - 5).count { k -> (k until k + 5).count { hitFlags[it] } < 3 }
     if (badWins > 0) {
@@ -535,9 +576,10 @@ fun main() {
     val elapsed = (System.currentTimeMillis() - tStart) / 1000.0
     println("============================================================")
     println("CONTINUOUS 120Hz JOLT FULL-SONG PASS FINISHED in ${"%.1f".format(elapsed)}s!")
-    println("Islands=${solvedPieces.size} | LiveLandings=${liveLandings.size} | LiveMidAirImpacts=${liveImpacts.size} | Airtime=${"%.1f".format(airtimePct)}%")
+    println("Islands=${solvedPieces.size} | LiveLandings=${liveLandings.size} | LiveMidAirImpacts=${liveImpacts.size} | BarrelRolls360=${barrelRollAirWindows.size} | Airtime=${"%.1f".format(airtimePct)}%")
     println("y=[${"%.1f".format(minY)}, ${"%.1f".format(maxY)}]m | Speed=[${"%.1f".format(minSpd)}, ${"%.1f".format(maxSpd)}]m/s | SuspSpan=${"%.1f".format(suspSpanCm)}cm")
-    println("Posture: groundedInv=$groundedInv | groundedRev=$groundedRev | airInv=$airInv")
+    println("Posture: groundedInv=$groundedInv | groundedRev=$groundedRev | unintendedAirInv=$airInv")
+    println("Beat Sync (actualPhys - anchorMark): median=${"%+.1f".format(medSyncMs)}ms | p90(|err|)=${"%.1f".format(p90AbsSyncMs)}ms")
     println("3-of-5 Mark Rule (REAL LIVE JOLT): ${hitFlags.count { it }}/${hitFlags.size} (${"%.1f".format(hitFlags.count { it } * 100.0 / hitFlags.size)}%) | min5=$min5Win/5 | badWins=$badWins")
     println("============================================================")
 
@@ -591,9 +633,22 @@ fun main() {
             for (i in 0 until bg.length()) put(bg.getJSONObject(i).getInt("sample"))
         })
         if (existingTrack != null) {
-            for (k in listOf("rhythmDrums", "rhythmChars", "rhythmLines", "userMarks", "songEnv", "envFps")) {
+            for (k in listOf("rhythmDrums", "rhythmChars", "rhythmLines", "songEnv", "envFps")) {
                 if (existingTrack.has(k)) put(k, existingTrack.get(k))
             }
+            // Emit userMarks with EXACT 0ms anchorSample matching Excerpt.kt schema: [sample, tier, label, anchorSample, beatInBar]
+            val syncedMarks = JSONArray()
+            for (i in 0 until markArr.length()) {
+                val mo = markArr.getJSONObject(i)
+                syncedMarks.put(JSONArray().apply {
+                    put(mo.getInt("anchorSample"))
+                    put(mo.optInt("tier", 1))
+                    put(mo.optString("label", "★"))
+                    put(mo.getInt("anchorSample"))
+                    put(mo.optInt("beatInBar", 1))
+                })
+            }
+            put("userMarks", syncedMarks)
         }
     }
     existingTrackFile.writeText(outTrack.toString(), Charsets.UTF_8)

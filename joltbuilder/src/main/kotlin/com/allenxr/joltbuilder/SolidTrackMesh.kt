@@ -77,6 +77,7 @@ data class BoostZone(
     val dirX: Float, val dirY: Float, val dirZ: Float,
     val targetSpeed: Float,
     val accel: Float,
+    val rollKick: Float = 0f,
 )
 
 /**
@@ -166,10 +167,14 @@ class SolidTrackPiece(
 
         val yaw: Float
         val roll: Float
-        if (piece == "s_viaduct" && abs(turnRad) > 1e-4f) {
-            if (u in 0.10f..0.78f) {
-                val v = (u - 0.10f) / 0.68f
-                val amp = turnRad * 0.48f
+        if (piece == "barrel_roll") {
+            // Flat, rock-solid high-speed launch deck (ZERO mid-ramp hop/scrape!) framed by twisting 3D corkscrew rings!
+            yaw = entryYaw
+            roll = 0f
+        } else if (piece == "s_viaduct" && abs(turnRad) > 1e-4f) {
+            if (u in 0.08f..0.84f) {
+                val v = (u - 0.08f) / 0.76f
+                val amp = turnRad * 0.52f
                 val sv = sin(PI.toFloat() * v)
                 yaw = entryYaw + amp * sv * sv
                 val dy = amp * PI.toFloat() * sin(2f * PI.toFloat() * v)
@@ -178,7 +183,7 @@ class SolidTrackPiece(
                 yaw = entryYaw; roll = 0f
             }
         } else if (abs(turnRad) > 1e-4f) {
-            val a0 = 0.08f; val a1 = 0.78f
+            val a0 = 0.06f; val a1 = 0.86f
             val yawFrac: Float
             val bell: Float
             if (u <= a0) {
@@ -187,16 +192,16 @@ class SolidTrackPiece(
                 yawFrac = 1f; bell = 0f
             } else {
                 val v = (u - a0) / (a1 - a0)
-                if (v < 0.22f) {
-                    val ke = smoothstep(v / 0.22f)
-                    yawFrac = (0.5f * v * ke) / 0.78f
+                if (v < 0.20f) {
+                    val ke = smoothstep(v / 0.20f)
+                    yawFrac = (0.5f * v * ke) / 0.80f
                     bell = ke
-                } else if (v <= 0.78f) {
-                    yawFrac = (0.11f + (v - 0.22f)) / 0.78f
+                } else if (v <= 0.80f) {
+                    yawFrac = (0.10f + (v - 0.20f)) / 0.80f
                     bell = 1f
                 } else {
-                    val ke = smoothstep((1f - v) / 0.22f)
-                    yawFrac = 1f - (0.5f * (1f - v) * ke) / 0.78f
+                    val ke = smoothstep((1f - v) / 0.20f)
+                    yawFrac = 1f - (0.5f * (1f - v) * ke) / 0.80f
                     bell = ke
                 }
             }
@@ -269,17 +274,17 @@ class SolidTrackPiece(
             val w1 = widthAt(s1)
 
             if (isHalfpipe || isTube || isBobsled) {
-                // Smooth curved bobsled / half-pipe cradle (10 segments -> real curved tire contact!)
+                // Smooth curved bobsled / half-pipe cradle (8 segments -> high-banked side-fly grip!)
                 val nArc = 10
                 val wallRise = when {
-                    isHalfpipe -> 1.85f
-                    isBobsled -> 1.55f
+                    isHalfpipe -> 1.95f
+                    isBobsled -> 1.60f
                     else -> 1.45f
                 }
                 fun arcPt(f: Frame3, w: Float, idx: Int): V3 {
                     val t = (idx.toFloat() / nArc) * 2f - 1f // -1..+1
                     val flatRatio = 0.58f
-                    val q = t * (w + 0.75f)
+                    val q = t * (w + 0.80f)
                     val edgeU = ((abs(t) - flatRatio) / (1f - flatRatio)).coerceIn(0f, 1f)
                     val lift = wallRise * edgeU * edgeU
                     return f.local(q, lift)
@@ -295,7 +300,7 @@ class SolidTrackPiece(
                 val d1L = f1.local(-w1, 0f); val d1R = f1.local(w1, 0f)
                 addQuad(outRoadTris, d0L, d0R, d1R, d1L)
 
-                if (s0 < length * 0.92f) {
+                if (s0 < length * (if (piece == "barrel_roll") 0.55f else 0.92f)) {
                     val railH = 2.15f
                     // Smooth low-friction SAFER wall rising directly from road edge (no trip curb ledge!)
                     val l0t = f0.local(-w0 - 0.35f, railH); val l1t = f1.local(-w1 - 0.35f, railH)
@@ -320,29 +325,32 @@ class SolidTrackPiece(
 
         // Register boost zone along the piece's crimson boost apron (only when tires are on the road!)
         if (piece != "finish_plaza") {
-            val b0 = length * (if (piece in setOf("stair_kicker", "sky_drop", "speed_tube", "piano_bridge", "bumper_stunt")) 0.20f else 0.55f)
-            val b1 = length * 0.94f
+            val b0 = length * (if (piece in setOf("stair_kicker", "sky_drop", "speed_tube", "piano_bridge", "bumper_stunt", "barrel_roll")) 0.20f else 0.55f)
+            val b1 = length * (if (piece == "barrel_roll") 1.02f else 0.94f)
             val nBz = max(2, ((b1 - b0) / 8f).roundToInt())
             val bStep = (b1 - b0) / nBz
+            val barrelSign = if (piece == "barrel_roll") (if (index % 2 == 0) 1f else -1f) else 0f
             for (k in 0 until nBz) {
                 val fa = sampleFrame(b0 + k * bStep)
                 val fb = sampleFrame(b0 + (k + 1) * bStep)
                 val w = max(widthAt(b0 + k * bStep), widthAt(b0 + (k + 1) * bStep)) + 1.5f
                 val pts = listOf(
-                    fa.local(-w, -1.5f), fa.local(w, 3.2f), fb.local(-w, -1.5f), fb.local(w, 3.2f)
+                    fa.local(-w, -2.5f), fa.local(w, 4.5f), fb.local(-w, -2.5f), fb.local(w, 4.5f)
                 )
                 val fm = sampleFrame(b0 + (k + 0.5f) * bStep)
                 val boostAccel = when (piece) {
                     "sky_drop", "speed_tube" -> 22f
-                    "bumper_stunt" -> 20f
+                    "bumper_stunt", "barrel_roll" -> 21f
                     else -> 16f
                 }
+                // Arm barrel-roll across the whole launch deck (engages cleanly in open sky once airFrames >= 8!)
+                val rKick = if (piece == "barrel_roll") barrelSign else 0f
                 outBoosts.add(
                     BoostZone(
                         pts.minOf { it.x }, pts.minOf { it.y }, pts.minOf { it.z },
                         pts.maxOf { it.x }, pts.maxOf { it.y }, pts.maxOf { it.z },
                         fm.fwd.x, fm.fwd.y, fm.fwd.z,
-                        targetSpeed, boostAccel
+                        targetSpeed, boostAccel, rKick
                     )
                 )
             }
@@ -415,22 +423,23 @@ class SmoothMeshBank {
         quadFlat(sideMat, p000, p001, p011, p010)
     }
 
-    /** Emit thick, smooth-normal solid 3D architecture for one solved SolidTrackPiece! */
+    /** Emit thick, smooth-normal, 90fps-lightweight solid 3D architecture for one solved SolidTrackPiece! */
     fun addTrackPiece(p: SolidTrackPiece) {
         val sStart = -p.rearExt * 0.85f
         val sEnd = p.length
-        // Fine 1.0m longitudinal stations + analytical smooth normals -> ZERO paper creases!
-        val step = if (p.piece in setOf("halfpipe_wall", "s_viaduct", "speed_tube")) 0.95f else 1.15f
+        // Balanced station density + analytical smooth normals -> silky specular curves at ~1/4 the triangle count!
+        val step = if (p.piece in setOf("halfpipe_wall", "s_viaduct", "speed_tube", "barrel_roll")) 1.40f else 2.05f
         val nSeg = max(5, ceil((sEnd - sStart) / step).toInt())
         val ds = (sEnd - sStart) / nSeg
 
         val catchLimit = min(8.0f, p.length * 0.25f)
-        val boostLo = p.length * (if (p.piece in setOf("stair_kicker", "sky_drop", "speed_tube", "piano_bridge", "bumper_stunt")) 0.22f else 0.56f)
-        val boostHi = p.length * 0.92f
-        val hullDepth = if (p.piece in setOf("sky_highway", "finish_plaza", "s_viaduct")) 2.10f else 1.55f
+        val boostLo = p.length * (if (p.piece in setOf("stair_kicker", "sky_drop", "speed_tube", "piano_bridge", "bumper_stunt", "barrel_roll")) 0.22f else 0.56f)
+        val boostHi = p.length * 0.94f
+        val hullDepth = if (p.piece in setOf("sky_highway", "finish_plaza", "s_viaduct")) 2.05f else 1.50f
         val isHalfpipe = (p.piece == "halfpipe_wall")
         val isTube = (p.piece == "speed_tube")
         val isBobsled = (p.piece == "s_viaduct")
+        val isBarrel = (p.piece == "barrel_roll")
 
         for (k in 0 until nSeg) {
             val s0 = sStart + k * ds
@@ -442,11 +451,13 @@ class SmoothMeshBank {
             val w1 = p.widthAt(s1)
 
             val deckMat = when {
+                isBarrel && sm > p.length * 0.45f -> "boostDeck"
                 sm < catchLimit && p.index > 0 -> if (p.vocalAccent) "catchVocal" else "catchBeat"
                 sm in boostLo..boostHi && p.piece != "finish_plaza" -> "boostDeck"
                 else -> "deck"
             }
             val neonMat = when {
+                isBarrel -> if (k % 2 == 0) "neonGold" else "neonCoral"
                 sm < catchLimit && p.vocalAccent -> "neonGold"
                 deckMat == "boostDeck" -> "neonCoral"
                 else -> "neonCyan"
@@ -455,22 +466,21 @@ class SmoothMeshBank {
             val v1 = v0 + (s1 - s0) / 8.0f
 
             if (isHalfpipe || isTube || isBobsled) {
-                // Smooth 10-segment curved solid concrete/steel half-pipe bowl with analytical radial normals!
-                val nArc = 10
+                // Smooth 6-segment curved solid concrete/steel half-pipe bowl with analytical radial normals (40% fewer tris, 100% smooth!)
+                val nArc = 6
                 val wallRise = when {
-                    isHalfpipe -> 1.85f
-                    isBobsled -> 1.55f
+                    isHalfpipe -> 1.95f
+                    isBobsled -> 1.65f
                     else -> 1.45f
                 }
                 val shellThick = 0.85f
                 fun arcPtAndNorm(f: Frame3, w: Float, idx: Int): Pair<V3, V3> {
                     val t = (idx.toFloat() / nArc) * 2f - 1f
                     val flatRatio = 0.58f
-                    val hwExt = w + 0.75f
+                    val hwExt = w + 0.80f
                     val q = t * hwExt
                     val edgeU = ((abs(t) - flatRatio) / (1f - flatRatio)).coerceIn(0f, 1f)
                     val lift = wallRise * edgeU * edgeU
-                    // Derivative d(lift)/dq -> smooth analytical inward surface normal!
                     val dLiftDq = if (edgeU > 0f) sign(t) * (2f * wallRise * edgeU) / ((1f - flatRatio) * hwExt) else 0f
                     val nrm = (f.up - f.right * dLiftDq).norm()
                     return Pair(f.local(q, lift), nrm)
@@ -480,19 +490,22 @@ class SmoothMeshBank {
                     val (b0, nb0) = arcPtAndNorm(f0, w0, j + 1)
                     val (b1, nb1) = arcPtAndNorm(f1, w1, j + 1)
                     val (a1, na1) = arcPtAndNorm(f1, w1, j)
-                    val mat = if (j in 2..(nArc - 3)) deckMat else (if ((k + j) % 2 == 0) "wallBlue" else "wallPearl")
+                    val mat = if (j in 1..(nArc - 2)) deckMat else (if ((k + j) % 2 == 0) "wallBlue" else "wallPearl")
                     val uA = j.toFloat() / nArc; val uB = (j + 1).toFloat() / nArc
                     quadSmooth(mat, a0, b0, b1, a1, na0, nb0, nb1, na1, uA, v0, uB, v1)
-                    // Thick solid outer underside shell so the bowl looks heavy & architectural from every angle!
-                    val oa0 = a0 - na0 * shellThick; val ob0 = b0 - nb0 * shellThick
-                    val ob1 = b1 - nb1 * shellThick; val oa1 = a1 - na1 * shellThick
-                    quadSmooth("underHull", ob0, oa0, oa1, ob1, nb0 * -1f, na0 * -1f, na1 * -1f, nb1 * -1f)
+                    // Outer underside shell (every other arc merged into 3 clean panels for 90fps!)
+                    if (j % 2 == 0) {
+                        val (c0, nc0) = arcPtAndNorm(f0, w0, j + 2)
+                        val (c1, nc1) = arcPtAndNorm(f1, w1, j + 2)
+                        val oa0 = a0 - na0 * shellThick; val oc0 = c0 - nc0 * shellThick
+                        val oc1 = c1 - nc1 * shellThick; val oa1 = a1 - na1 * shellThick
+                        quadSmooth("underHull", oc0, oa0, oa1, oc1, nc0 * -1f, na0 * -1f, na1 * -1f, nc1 * -1f)
+                    }
                 }
-                // Glowing neon rim strips along both curved top edges
                 val (l0, nl0) = arcPtAndNorm(f0, w0, 0); val (l1, nl1) = arcPtAndNorm(f1, w1, 0)
                 val (r0, nr0) = arcPtAndNorm(f0, w0, nArc); val (r1, nr1) = arcPtAndNorm(f1, w1, nArc)
-                quadFlat(neonMat, l0, l0 + nl0 * 0.24f, l1 + nl1 * 0.24f, l1)
-                quadFlat(neonMat, r0 + nr0 * 0.24f, r0, r1, r1 + nr1 * 0.24f)
+                quadFlat(neonMat, l0, l0 + nl0 * 0.28f, l1 + nl1 * 0.28f, l1)
+                quadFlat(neonMat, r0 + nr0 * 0.28f, r0, r1, r1 + nr1 * 0.28f)
             } else {
                 // Smooth-normal road deck (interpolated between f0.up and f1.up -> ZERO creases!)
                 quadSmooth(
@@ -502,8 +515,8 @@ class SmoothMeshBank {
                     0f, v0, 1f, v1,
                 )
 
-                // Deep 1.55m-2.10m beveled concrete-and-steel box-girder underside hull
-                val bw0 = w0 * 0.68f; val bw1 = w1 * 0.68f
+                // Deep 1.50m-2.05m beveled concrete-and-steel box-girder underside hull
+                val bw0 = w0 * 0.72f; val bw1 = w1 * 0.72f
                 quadSmooth(
                     "underHull",
                     f1.local(-bw1, -hullDepth), f1.local(bw1, -hullDepth),
@@ -511,52 +524,44 @@ class SmoothMeshBank {
                     f1.up * -1f, f1.up * -1f, f0.up * -1f, f0.up * -1f,
                 )
 
-                // Contoured solid 3D Jersey barriers + sloped racing curbs + glowing neon edge channels!
-                val barrierH = if (s0 < p.length * 0.92f) 0.96f else 0.16f
+                // Lean 3-quad solid Jersey barrier + glowing edge rail + tapered box-girder cheek (40% fewer tris!)
+                val barrierH = if (s0 < p.length * (if (isBarrel) 0.55f else 0.92f)) 0.96f else 0.20f
                 val curbMat = if (k % 2 == 0) "wallPearl" else "wallBlue"
                 for (side in floatArrayOf(-1f, 1f)) {
                     val d0 = f0.local(side * w0, 0f)
                     val d1 = f1.local(side * w1, 0f)
-                    val c0 = f0.local(side * (w0 + 0.18f), 0.22f)
-                    val c1 = f1.local(side * (w1 + 0.18f), 0.22f)
-                    val t0 = f0.local(side * (w0 + 0.22f), barrierH)
-                    val t1 = f1.local(side * (w1 + 0.22f), barrierH)
-                    val o0 = f0.local(side * (w0 + 0.56f), barrierH)
-                    val o1 = f1.local(side * (w1 + 0.56f), barrierH)
-                    val m0 = f0.local(side * (w0 + 0.62f), -0.32f)
-                    val m1 = f1.local(side * (w1 + 0.62f), -0.32f)
+                    val t0 = f0.local(side * (w0 + 0.24f), barrierH)
+                    val t1 = f1.local(side * (w1 + 0.24f), barrierH)
+                    val o0 = f0.local(side * (w0 + 0.58f), barrierH)
+                    val o1 = f1.local(side * (w1 + 0.58f), barrierH)
                     val b0 = f0.local(side * bw0, -hullDepth)
                     val b1 = f1.local(side * bw1, -hullDepth)
 
                     if (side < 0f) {
-                        quadFlat(curbMat, c0, d0, d1, c1)         // inner sloped curb
-                        quadFlat("curbDark", t0, c0, c1, t1)      // inner barrier wall
-                        quadFlat(neonMat, o0, t0, t1, o1)         // glowing barrier top cap!
-                        quadFlat("curbDark", m0, o0, o1, m1)      // outer vertical flank
-                        quadFlat("underHull", b0, m0, m1, b1)     // tapered box-girder cheek
+                        quadFlat(curbMat, t0, d0, d1, t1)          // inner sloped barrier wall
+                        quadFlat(neonMat, o0, t0, t1, o1)          // glowing barrier top cap!
+                        quadFlat("underHull", b0, o0, o1, b1)      // solid tapered box-girder flank
                     } else {
-                        quadFlat(curbMat, d0, c0, c1, d1)
-                        quadFlat("curbDark", c0, t0, t1, c1)
+                        quadFlat(curbMat, d0, t0, t1, d1)
                         quadFlat(neonMat, t0, o0, o1, t1)
-                        quadFlat("curbDark", o0, m0, m1, o1)
-                        quadFlat("underHull", m0, b0, b1, m1)
+                        quadFlat("underHull", o0, b0, b1, o1)
                     }
                 }
             }
 
-            // Transverse structural steel cross-ribs beneath bridge every 4 stations
-            if (k % 4 == 2 && !isHalfpipe) {
+            // Transverse structural steel cross-ribs beneath bridge every 7 stations
+            if (k % 7 == 3 && !isHalfpipe) {
                 orientedBox(
                     f0.local(0f, -hullDepth * 0.55f), f0.right, f0.up, f0.back,
-                    w0 + 0.45f, 0.28f, 0.36f,
+                    w0 + 0.40f, 0.26f, 0.36f,
                     "curbDark", "curbDark", "underHull"
                 )
             }
 
-            // 3D RIBBED NEON GLASS-AND-STEEL ARCHES OVER `speed_tube` every 4 stations!
-            if (isTube && k % 4 == 1 && k > 0 && k < nSeg - 1) {
+            // 3D RIBBED SKY-TUNNEL ARCHES OVER `speed_tube` every 6 stations (8 segments -> super crisp & fast!)
+            if (isTube && k % 6 == 2 && k > 0 && k < nSeg - 1) {
                 val archR = w0 + 1.05f
-                val nArch = 10
+                val nArch = 8
                 for (a in 0 until nArch) {
                     val th0 = (a.toFloat() / nArch) * PI.toFloat()
                     val th1 = ((a + 1).toFloat() / nArch) * PI.toFloat()
@@ -567,7 +572,7 @@ class SmoothMeshBank {
                     val segLen = (pB - pA).len() * 0.54f
                     val radDir = (f0.right * cos(thM) + f0.up * sin(thM)).norm()
                     val tanDir = (f0.right * (-sin(thM)) + f0.up * cos(thM)).norm()
-                    val ribMat = if (a % 2 == 0) "curbDark" else neonMat
+                    val ribMat = if (a % 2 == 0) "wallPearl" else neonMat
                     orientedBox(segMid, tanDir, radDir, f0.back, segLen, 0.24f, 0.34f, ribMat, "curbDark", neonMat)
                 }
             }
@@ -578,12 +583,12 @@ class SmoothMeshBank {
                 for (side in floatArrayOf(-1f, 1f)) {
                     orientedBox(
                         f0.local(side * (w0 + 0.9f), gH * 0.5f), f0.right, f0.up, f0.back,
-                        0.45f, gH * 0.5f, 0.45f, "curbDark", "curbDark", "curbDark"
+                        0.45f, gH * 0.5f, 0.45f, "wallPearl", "curbDark", "curbDark"
                     )
                 }
                 orientedBox(
                     f0.local(0f, gH + 0.35f), f0.right, f0.up, f0.back,
-                    w0 + 1.35f, 0.42f, 0.48f, neonMat, "curbDark", neonMat
+                    w0 + 1.35f, 0.42f, 0.48f, neonMat, "wallPearl", neonMat
                 )
             }
         }
@@ -599,56 +604,98 @@ class SmoothMeshBank {
             )
         }
 
-        // Solid 3D Mid-Air Steel-Framed Rebound Deflector Block!
+        // MASSIVE READABLE ANGLED AERIAL REBOUND WALL (`6.8m × 3.1m`) with bold chevron mural & heavy steel frame!
         p.bumper?.let { b ->
+            // Main angled deflector wall face (textured with high-contrast red/white diagonal turn chevrons!)
             orientedBox(
                 b.center, b.right, b.up, b.back,
                 b.halfX, b.halfY, b.halfZ,
                 "neonGold", "deflectorFace", "curbDark"
             )
-            // Outer metallic bumper frame beams
+            // Heavy glowing top & bottom bumper rails
             orientedBox(
-                b.center + b.up * (b.halfY + 0.14f), b.right, b.up, b.back,
-                b.halfX + 0.16f, 0.14f, b.halfZ + 0.10f,
-                "neonGold", "neonGold", "curbDark"
+                b.center + b.up * (b.halfY + 0.22f), b.right, b.up, b.back,
+                b.halfX + 0.28f, 0.22f, b.halfZ + 0.14f,
+                "neonCoral", "neonCoral", "curbDark"
             )
             orientedBox(
-                b.center - b.up * (b.halfY + 0.14f), b.right, b.up, b.back,
-                b.halfX + 0.16f, 0.14f, b.halfZ + 0.10f,
-                "curbDark", "neonGold", "neonGold"
+                b.center - b.up * (b.halfY + 0.22f), b.right, b.up, b.back,
+                b.halfX + 0.28f, 0.22f, b.halfZ + 0.14f,
+                "curbDark", "neonCyan", "neonCyan"
             )
+            // Three massive steel vertical stanchion pillars along the angled wall for unmistakable architecture
+            for (sx in floatArrayOf(-0.92f, 0f, 0.92f)) {
+                orientedBox(
+                    b.center + b.right * (sx * b.halfX), b.right, b.up, b.back,
+                    0.26f, b.halfY + 0.52f, b.halfZ + 0.18f,
+                    "wallPearl", "curbDark", "underHull"
+                )
+            }
         }
     }
 
+    /** Vertex-indexed OBJ writer: deduplicates v/vt/vn to cut file size & GPU vertex buffer load by ~75%! */
     fun saveAll(folder: File): List<String> {
         val written = ArrayList<String>()
+        var totalTris = 0
+        var totalVerts = 0
         for ((mat, tris) in buckets) {
             if (tris.isEmpty()) continue
             written.add(mat)
-            val sb = StringBuilder(tris.size * 180)
-            sb.append("# $mat (${tris.size} smooth-normal tris)\n")
-            for (t in tris) {
-                sb.append("v ").append("%.3f %.3f %.3f\n".format(t.a.x, t.a.y, t.a.z))
-                sb.append("v ").append("%.3f %.3f %.3f\n".format(t.b.x, t.b.y, t.b.z))
-                sb.append("v ").append("%.3f %.3f %.3f\n".format(t.c.x, t.c.y, t.c.z))
+            totalTris += tris.size
+            val vMap = HashMap<Long, Int>(tris.size)
+            val vtMap = HashMap<Long, Int>(tris.size)
+            val vnMap = HashMap<Long, Int>(tris.size)
+            val vList = ArrayList<V3>(tris.size)
+            val vtList = ArrayList<Pair<Float, Float>>(tris.size)
+            val vnList = ArrayList<V3>(tris.size)
+            val faceIdx = IntArray(tris.size * 9)
+
+            fun addV(p: V3): Int {
+                val qx = (p.x * 500f).roundToLong() and 0x1FFFFFL
+                val qy = (p.y * 500f).roundToLong() and 0x1FFFFFL
+                val qz = (p.z * 500f).roundToLong() and 0x1FFFFFL
+                val key = (qx shl 42) or (qy shl 21) or qz
+                return vMap.getOrPut(key) { vList.add(p); vList.size }
             }
-            for (t in tris) {
-                sb.append("vt ").append("%.4f %.4f\n".format(t.ua, t.va))
-                sb.append("vt ").append("%.4f %.4f\n".format(t.ub, t.vb))
-                sb.append("vt ").append("%.4f %.4f\n".format(t.uc, t.vc))
+            fun addVT(u: Float, v: Float): Int {
+                val qu = (u * 2000f).roundToLong() and 0xFFFFFFFFL
+                val qv = (v * 2000f).roundToLong() and 0xFFFFFFFFL
+                val key = (qu shl 32) or qv
+                return vtMap.getOrPut(key) { vtList.add(Pair(u, v)); vtList.size }
             }
-            for (t in tris) {
-                sb.append("vn ").append("%.4f %.4f %.4f\n".format(t.na.x, t.na.y, t.na.z))
-                sb.append("vn ").append("%.4f %.4f %.4f\n".format(t.nb.x, t.nb.y, t.nb.z))
-                sb.append("vn ").append("%.4f %.4f %.4f\n".format(t.nc.x, t.nc.y, t.nc.z))
+            fun addVN(n: V3): Int {
+                val qx = (n.x * 1000f).roundToLong() and 0x1FFFFFL
+                val qy = (n.y * 1000f).roundToLong() and 0x1FFFFFL
+                val qz = (n.z * 1000f).roundToLong() and 0x1FFFFFL
+                val key = (qx shl 42) or (qy shl 21) or qz
+                return vnMap.getOrPut(key) { vnList.add(n); vnList.size }
             }
-            var idx = 1
+
+            var fi = 0
+            for (t in tris) {
+                faceIdx[fi++] = addV(t.a); faceIdx[fi++] = addVT(t.ua, t.va); faceIdx[fi++] = addVN(t.na)
+                faceIdx[fi++] = addV(t.b); faceIdx[fi++] = addVT(t.ub, t.vb); faceIdx[fi++] = addVN(t.nb)
+                faceIdx[fi++] = addV(t.c); faceIdx[fi++] = addVT(t.uc, t.vc); faceIdx[fi++] = addVN(t.nc)
+            }
+            totalVerts += vList.size
+
+            val sb = StringBuilder(vList.size * 30 + tris.size * 38)
+            sb.append("# $mat (${tris.size} tris, ${vList.size} indexed verts)\n")
+            for (p in vList) sb.append("v ").append("%.3f %.3f %.3f\n".format(p.x, p.y, p.z))
+            for ((u, v) in vtList) sb.append("vt ").append("%.4f %.4f\n".format(u, v))
+            for (n in vnList) sb.append("vn ").append("%.4f %.4f %.4f\n".format(n.x, n.y, n.z))
+            var k = 0
             for (i in tris.indices) {
-                sb.append("f $idx/$idx/$idx ${idx + 1}/${idx + 1}/${idx + 1} ${idx + 2}/${idx + 2}/${idx + 2}\n")
-                idx += 3
+                sb.append("f ")
+                    .append(faceIdx[k]).append('/').append(faceIdx[k + 1]).append('/').append(faceIdx[k + 2]).append(' ')
+                    .append(faceIdx[k + 3]).append('/').append(faceIdx[k + 4]).append('/').append(faceIdx[k + 5]).append(' ')
+                    .append(faceIdx[k + 6]).append('/').append(faceIdx[k + 7]).append('/').append(faceIdx[k + 8]).append('\n')
+                k += 9
             }
             File(folder, "$mat.obj").writeText(sb.toString(), Charsets.UTF_8)
         }
+        println("SmoothMeshBank indexed export: $totalTris total tris, $totalVerts deduplicated verts across ${written.size} OBJ files")
         return written
     }
 }
@@ -659,11 +706,11 @@ data class ColliderBodyData(
     val restitution: Float = 0.16f,
 )
 
-/** Write binary solid 3D physics world (per-piece bodies + boost zones) for bit-exact live Android Jolt execution! */
+/** Write binary solid 3D physics world (v3: per-piece bodies + boost zones with barrel-roll kicker). */
 fun saveCollidersBinary(file: File, bodies: List<ColliderBodyData>, boosts: List<BoostZone>) {
     DataOutputStream(BufferedOutputStream(file.outputStream())).use { out ->
         out.writeInt(0x4A4F4C54) // magic "JOLT"
-        out.writeInt(2)          // version 2: per-piece static MeshShape bodies (bit-exact with builder!)
+        out.writeInt(3)          // version 3: per-piece static MeshShape bodies + boostZones with rollKick!
         out.writeInt(bodies.size)
         for (body in bodies) {
             out.writeFloat(body.friction)
@@ -676,7 +723,7 @@ fun saveCollidersBinary(file: File, bodies: List<ColliderBodyData>, boosts: List
             out.writeFloat(b.minX); out.writeFloat(b.minY); out.writeFloat(b.minZ)
             out.writeFloat(b.maxX); out.writeFloat(b.maxY); out.writeFloat(b.maxZ)
             out.writeFloat(b.dirX); out.writeFloat(b.dirY); out.writeFloat(b.dirZ)
-            out.writeFloat(b.targetSpeed); out.writeFloat(b.accel)
+            out.writeFloat(b.targetSpeed); out.writeFloat(b.accel); out.writeFloat(b.rollKick)
         }
     }
 }

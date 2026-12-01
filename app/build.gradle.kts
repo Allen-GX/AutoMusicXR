@@ -12,8 +12,8 @@ android {
         applicationId = "com.allenxr.automusicxr"
         minSdk = 35
         targetSdk = 35
-        versionCode = 10
-        versionName = "3.0.0-jolt-forward-pf"
+        versionCode = 11
+        versionName = "3.1.0-sky-stunt-90fps"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters.add("arm64-v8a") }

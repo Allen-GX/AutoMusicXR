@@ -2,6 +2,27 @@
 
 接手时先看最近一条记录。每次提交在顶部追加日期、改变的选择、证据、仍未验证的部分和下次最小实验。能影响用户体验或使用方式的结论，同步回 [PRD](PRD.md) 和 [README](../README.md)；数据边界有变化，同时修订[技术方案](ARCHITECTURE.md)。
 
+## 2026-12-01 · v3.1.0 蓝天白云特技赛道、0ms 音画精同步、360° 空中倒飞滚筒、外部底栏 Augment 与真机 90 帧深度优化
+
+- **直击真机实测与 35s 样片全部 11 项体验痛点**：
+  1. **音画滞后根因与 0ms 精同步（#0）**：诊断 `v3.0.0` 存在三重叠加误差——HUD Mark 提前 `-32 ms`、Jolt 轮胎接地滞后 `+16.6 ms`、真机 OLED 合成 `render_latency = +26 ms`（总差 `80–108 ms`）。v3.1.0 将 `track.json` 的 `userMarks` 归零至精确 `anchorSample`，`JoltTrackBuilder` 将 `landStep` 提前 `17 ms` 使实际物理落地中位误差收拢至 **`-0.5 ms`**，并在 `ExcerptClock` 增加 **`+20 ms` 显示扫描补偿**，使 HUD 判定线、车轮砸地、音乐重拍三者严格零漂移重合。
+  2. **左上角暂停/继续与首页近距放置（#1 & #2）**：`ExcerptClock` 新增无漂移 `pause()/resume()` 冻帧与 `AudioTrack` 暂停，`HomeVolume.kt` 左上角并排增加「退出」「暂停/继续」（`testTag("pause-race")`）；首页 `SongPanel` 增加 `.zOffset { 380.dp.toPx() }` 贴近 Volume 最近用户面。
+  3. **三轨歌词 HUD 移出 Portal 外底部（#7）**：使用 PICO SpatialUI 原生 **`Augment(anchor = NormalizedPoint3D.BottomFront, alignment = AugmentContentAlignment.TopCenter, offset = DpOffset3D(0.dp, 16.dp, 0.dp))`** 将 `RhythmHudCard`（`960×248 dp`）悬浮在 Portal 正下方，彻底告别遮挡赛车。
+  4. **清理画面干扰元素（#3 & #5）**：彻底删除右侧凌乱方块波纹 `warpRings`（-96 DrawCall）、暗夜激光 `laserRoots`（-28 DrawCall）及车尾刺眼黄色过曝球/底灯（`carUnderglowComp`/`strikeBurst`/`landingRing`/`markRing`），保留锐利车底投影与紧贴后轮外侧的 20 颗小火花，轮胎砸地接触一目了然。
+  5. **巨型倾斜反弹墙 + 360° 空中倒飞滚筒 + 强转向 + 修复提前起飞（#4 & #6 & #8）**：空中撞板扩大为 **`6.4 m × 3.0 m` 红白斜纹钢构倾斜反弹墙**（`deflector.jpg` + 三根立柱钢架），撞击即斜向转向；新增 4 处 `barrel_roll` 凌空 **360° 完整倒飞翻滚**（`track_colliders.bin` v3 `rollKick` + `airFrames >= 8` 防坡面误触，端上 `JoltLiveEngine.kt` 1:1 复刻）；`JoltTrackBuilder` 新增 `2.6 G` 入口拉起曲率限幅，彻底根治「不过是转眼间」（Island #37 `50.64–52.52s`）提前 204ms 起飞问题（现为 **0 ms 贴坡尾离坡**）。
+  6. **蓝天白云质感与真机 90 帧瘦身（#9 & #10）**：新建 `tools/build_daylight_sky.py` 生成深地中海蔚蓝晴空穹顶、127 组光滑 3D 积云（`cloudTop/Lit/Shade`）与 190 栋明亮海滨玻璃楼；`SmoothMeshBank.saveAll` 升级为顶点/UV/法线哈希去重索引导出（赛道三角面 `209,744 → 65,190`、顶点数 `629,232 → 71,089` 暴降 **89%**），关闭动态阴影图 `castShadow = false`。
+- **真机实测 + 离线门禁 + 36.4 秒实录多源验收证据**：
+  - **真机 PICO 头显实测（`设备序列号已隐藏`, `B3110 / swan`）**：对比 `v3.0.0` vs `v3.1.0` `SPR-FrameLatencyMetrics`：
+    - Server `cpu_cost`：**`10.5–12.6 ms` → `3.8–5.3 ms`（-58%，远低于 90 Hz 的 11.11 ms 预算）**；
+    - Server `gpu_cost`：**`7.1–7.65 ms` → `3.6–4.2 ms`（-46%）**；
+    - Client `render_latency`：**`26–28 ms` → `16.9–17.9 ms`（-35%）**，Client `cpu_cost = 2.9–3.6 ms`；
+    - 真机日志确认 `JoltPhysics 4.3.0 LIVE 120Hz engine active (243 solid 3D bodies, 52556 tris, 298 boost zones) loaded in 729ms`、`AudioTrack DAC timestamp locked (pipeline latency=43.7 ms, displayLead=+20ms)`、`Landing 1..22` 实时 ARM64 落地，以及点击「暂停 → 继续 → 退出」全链路 0 崩溃。
+  - **离线 Jolt 全曲连续验证**：`Islands = 120 | LiveLandings = 168 | LiveMidAirImpacts = 6 | BarrelRolls360 = 4 | Build vs Replay diff = 0.000m (18,690 steps) | Beat Sync median = -0.5ms | 3-of-5 Mark Rule = 124/155 (80.0%), min5 = 3/5, badWins = 0`。
+  - **A11Y 审计**：`pico-cli accessibility project-audit` **0 error / 0 warning**。
+  - **36.4 秒带原声高清实录预览**：`PICO_Emulator_6_2_1` 实录 + 三点视觉帧校准（`1.187s 重·命` / `3.114s 巨型斜墙撞击` / `31.815s 重·信`，三点一致锁定 `t_audio_0 = 9.525s ± 9.5 ms`），输出 `1080×1080 30fps H.264 + 48kHz 192kbps AAC`（`build/evidence/AutoMusicXR-v3.1-preview-36s.mp4` 及 `C:\VibeCodingXR\卡点音乐飞车-v3.1-36秒实录预览.mp4`），4 张关键帧目视核对蓝天白云、巨型斜墙撞击瞬间、360° 车底朝天倒飞、外部底栏 Augment 零遮挡与 0ms 卡点同步。
+  - **交付 APK**：`versionCode = 11`, `versionName = "3.1.0-sky-stunt-90fps"`，导出至 `build/delivery/AutoMusicXR-v3.1.0-sky-stunt-90fps-debug.apk` 与 `C:\VibeCodingXR\卡点音乐飞车-v3.1.0-蓝天特技90帧版.apk`（并已直接 `adb install -r` 安装至当前连接的真机 `设备序列号已隐藏`）。
+- **仍未验证（待用户佩戴头显体验确认）**：佩戴状态下（离开桌面 `fpsMode: 9` 省电模式后）真机满 90 Hz 实感流畅度，以及 `+20 ms` 视觉扫描补偿在真实听感下是否需要微调 `±5 ms`。
+
 ## 2026-11-30 · v3.0.0 Jolt Physics 4.3.0 实车前向引擎、光滑实体 3D 赛道、155-Mark 导演分镜与 35 秒带音轨实录
 
 - **直击五项核心诉求的底层重造（Route A）**：

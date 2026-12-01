@@ -15,6 +15,7 @@ private data class LiveBoostZone(
     val dirX: Float, val dirY: Float, val dirZ: Float,
     val targetSpeed: Float,
     val accel: Float,
+    val rollKick: Float = 0f,
 )
 
 /**
@@ -100,7 +101,7 @@ internal class JoltLiveEngine private constructor(
                     val magic = inp.readInt()
                     require(magic == 0x4A4F4C54) { "Invalid track_colliders.bin magic: $magic" }
                     val version = inp.readInt()
-                    require(version == 2) { "Unsupported track_colliders.bin version: $version" }
+                    require(version == 2 || version == 3) { "Unsupported track_colliders.bin version: $version" }
                     bodyCount = inp.readInt()
 
                     val activeCos = cos(Math.toRadians(28.0)).toFloat()
@@ -159,6 +160,7 @@ internal class JoltLiveEngine private constructor(
                             inp.readFloat(), inp.readFloat(), inp.readFloat(),
                             inp.readFloat(), inp.readFloat(), inp.readFloat(),
                             inp.readFloat(), inp.readFloat(),
+                            if (version >= 3) inp.readFloat() else 0f,
                         )
                     }
                 }
@@ -274,6 +276,9 @@ internal class JoltLiveEngine private constructor(
     private var prevPose: Pose = snapshotPose(0)
     private var curPose: Pose = prevPose
     private var prevGrounded = true
+    private var barrelRollDir = 0
+    private var barrelRollAccum = 0f
+    private var airFrames = 0
 
     var liveLandings = 0
         private set
@@ -337,6 +342,23 @@ internal class JoltLiveEngine private constructor(
         val frontGrounded = vehicle.getWheel(0).hasContact() || vehicle.getWheel(1).hasContact()
         val rearGrounded = vehicle.getWheel(2).hasContact() || vehicle.getWheel(3).hasContact()
         val grounded = (0..3).count { vehicle.getWheel(it).hasContact() }
+        if (grounded == 0) airFrames++ else airFrames = 0
+
+        val px = pBefore.x().toFloat(); val py = pBefore.y().toFloat(); val pz = pBefore.z().toFloat()
+        var activeBoost: LiveBoostZone? = null
+        if (grounded > 0) {
+            for (i in boostZones.indices) {
+                val bz = boostZones[i]
+                if (px in bz.minX..bz.maxX && py in bz.minY..bz.maxY && pz in bz.minZ..bz.maxZ) {
+                    activeBoost = bz
+                    if (abs(bz.rollKick) > 0.5f && barrelRollDir == 0) {
+                        barrelRollDir = if (bz.rollKick > 0f) -1 else 1
+                        barrelRollAccum = 0f
+                    }
+                    break
+                }
+            }
+        }
 
         val q = carBody.rotation
         val fx = -2f * (q.x * q.z + q.w * q.y)
@@ -355,13 +377,24 @@ internal class JoltLiveEngine private constructor(
                 val targetPitch = atan2(vBefore.y, vh).coerceIn(-0.42f, 0.35f)
                 val curPitch = asin(fy.coerceIn(-0.99f, 0.99f))
                 val pitchErr = targetPitch - curPitch
-                val rollErr = atan2(ry, max(0.2f, uy))
                 val w = carBody.angularVelocity
                 val wRight = w.x * rx + w.y * ry + w.z * rz
                 val wFwd = w.x * fx + w.y * fy + w.z * fz
                 val wUp = w.x * ux + w.y * uy + w.z * uz
                 val tauPitch = (pitchErr * 6400f - wRight * 2400f).coerceIn(-12000f, 12000f)
-                val tauRoll = (rollErr * 5200f - wFwd * 1950f).coerceIn(-9500f, 9500f)
+                val tauRoll = if (barrelRollDir != 0 && airFrames >= 8) {
+                    barrelRollAccum += (wFwd * barrelRollDir) * DT
+                    if (barrelRollAccum < 4.55f) {
+                        val targetRate = barrelRollDir * 5.85f
+                        ((targetRate - wFwd) * 4400f).coerceIn(-16500f, 16500f)
+                    } else {
+                        val rollErr = atan2(ry, max(0.2f, uy))
+                        (rollErr * 9400f - wFwd * 3400f).coerceIn(-16000f, 16000f)
+                    }
+                } else {
+                    val rollErr = atan2(ry, max(0.2f, uy))
+                    (rollErr * 5200f - wFwd * 1950f).coerceIn(-9500f, 9500f)
+                }
                 val tauYawDamp = (-wUp * 1150f).coerceIn(-4500f, 4500f)
                 val tx = rx * tauPitch + fx * tauRoll + ux * tauYawDamp
                 val ty = ry * tauPitch + fy * tauRoll + uy * tauYawDamp
@@ -370,16 +403,16 @@ internal class JoltLiveEngine private constructor(
             }
         }
         if (frontGrounded && rearGrounded) {
-            val px = pBefore.x().toFloat(); val py = pBefore.y().toFloat(); val pz = pBefore.z().toFloat()
-            for (i in boostZones.indices) {
-                val bz = boostZones[i]
-                if (px in bz.minX..bz.maxX && py in bz.minY..bz.maxY && pz in bz.minZ..bz.maxZ) {
-                    if (spdNow < bz.targetSpeed) {
-                        val dv = min(bz.accel * DT, bz.targetSpeed - spdNow)
-                        bi.addImpulse(carBody.id, Vec3(bz.dirX * dv * 1180f, bz.dirY * dv * 1180f, bz.dirZ * dv * 1180f))
-                    }
-                    break
+            activeBoost?.let { bz ->
+                if (spdNow < bz.targetSpeed) {
+                    val dv = min(bz.accel * DT, bz.targetSpeed - spdNow)
+                    bi.addImpulse(carBody.id, Vec3(bz.dirX * dv * 1180f, bz.dirY * dv * 1180f, bz.dirZ * dv * 1180f))
                 }
+            }
+            val uyNow = 1f - 2f * (q.x * q.x + q.z * q.z)
+            if (barrelRollDir != 0 && barrelRollAccum > 3.5f && uyNow > 0.72f) {
+                barrelRollDir = 0
+                barrelRollAccum = 0f
             }
             val vh = hypot(vBefore.x, vBefore.z)
             val align = if (vh < 2f) 1f else (fx * vBefore.x + fz * vBefore.z) / vh
@@ -391,9 +424,11 @@ internal class JoltLiveEngine private constructor(
                 val slip = wrapPi(vyaw - cyaw)
                 tauY += (-slip * 19500f - w.y * 6500f).coerceIn(-30000f, 30000f)
             }
-            val wFwd = w.x * fx + w.y * fy + w.z * fz
-            val tauRollDamp = (-wFwd * 2400f).coerceIn(-8000f, 8000f)
-            tauX += fx * tauRollDamp; tauY += fy * tauRollDamp; tauZ += fz * tauRollDamp
+            if (barrelRollDir == 0) {
+                val wFwd = w.x * fx + w.y * fy + w.z * fz
+                val tauRollDamp = (-wFwd * 2400f).coerceIn(-8000f, 8000f)
+                tauX += fx * tauRollDamp; tauY += fy * tauRollDamp; tauZ += fz * tauRollDamp
+            }
             bi.addAngularImpulse(carBody.id, Vec3(tauX * DT, tauY * DT, tauZ * DT))
         }
 

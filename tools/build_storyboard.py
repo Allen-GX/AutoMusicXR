@@ -170,18 +170,30 @@ def build_storyboard() -> dict:
             land_s = next_m["sample"]
             hit_history.append(True)
         elif has_drop_gap:
-            piece = "bumper_stunt"
-            note = f"4拍留白蓄力 → 空中正中 Mark[{next_k}]「{next_m['label']}」撞击实体反弹墙 → 砸落 Drop「{marks[next_k+1]['label']}」"
-            land_k = next_k + 1
-            land_s = marks[land_k]["sample"]
-            # Launch slightly before Mark[next_k] so car physically smashes the mid-air bumper RIGHT ON Mark[next_k]!
-            off_s = next_m["sample"] - int(round(0.18 * rate))
-            mid_air_mark = next_m["sample"]
-            hit_history.extend([True, True])
+            # Alternate between:
+            #   - Giant Angled Aerial Rebound Wall (`bumper_stunt`): launches before `next_m`, slams angled sky wall AT `next_m`, lands on Drop `marks[next_k+1]`!
+            #   - Regular quick hit on `next_m` -> followed IMMEDIATELY by `dt_next >= 1.55` `barrel_roll` (360° inverted corkscrew landing on Drop `marks[next_k+1]`)!
+            stunt_n = sum(1 for s in segments if s["piece"] in ("bumper_stunt", "barrel_roll"))
+            if stunt_n % 2 == 0:
+                piece = "bumper_stunt"
+                note = f"4拍留白蓄力 → 空中猛撞巨型倾斜反弹墙斜向转向「{next_m['label']}」→ 砸落 Drop「{marks[next_k+1]['label']}」"
+                land_k = next_k + 1
+                land_s = marks[land_k]["sample"]
+                off_s = next_m["sample"] - int(round(0.26 * rate))
+                mid_air_mark = next_m["sample"]
+                hit_history.extend([True, True])
+            else:
+                piece = "stair_kicker"
+                note = f"蓄力起跳砸中「{next_m['label']}」→ 衔接360°滚筒倒飞"
+                land_k = next_k
+                land_s = next_m["sample"]
+                g_dur = min(0.44, max(0.34, dt_next * 0.42))
+                off_s = cursor_sample + int(round(g_dur * rate))
+                hit_history.append(True)
         elif dt_next >= 1.55:
-            piece = "sky_drop"
-            note = f"跨越长留白大落差飞跃 → 砸落「{next_m['label']}」"
-            g_dur = min(0.56, max(0.38, dt_next - 1.32))
+            piece = "barrel_roll"
+            note = f"扭转滚筒跳台凌空360°倒飞翻滚 → 稳稳砸落「{next_m['label']}」"
+            g_dur = min(0.56, max(0.44, dt_next - 1.38))
             off_s = cursor_sample + int(round(g_dur * rate))
             land_k = next_k
             land_s = next_m["sample"]
@@ -209,22 +221,18 @@ def build_storyboard() -> dict:
                 off_s = cursor_sample + int(round(g_dur * rate))
                 hit_history.append(True)
 
-        # Direction & curvature plan (keeps scenic skyline S-winding without circling back into old islands)
-        if abs(heading_deg + turn_dir * 24.0) > 58.0:
+        # Dramatic sweeping 3D sky-circuit turns + high-banked 55° side-fly wallrides (no boring straight line!)
+        if abs(heading_deg + turn_dir * 42.0) > 85.0:
             turn_dir = -turn_dir
 
         if piece == "halfpipe_wall":
-            turn_deg = turn_dir * 22.0
-            bank_deg = 32.0
+            turn_deg = turn_dir * 36.0
+            bank_deg = 38.0
             heading_deg += turn_deg
             turn_dir = -turn_dir
         elif piece == "s_viaduct":
-            turn_deg = turn_dir * 16.0
-            bank_deg = 14.0
-            turn_dir = -turn_dir
-        elif piece == "piano_bridge":
-            turn_deg = turn_dir * 4.0
-            bank_deg = 6.0
+            turn_deg = turn_dir * 26.0
+            bank_deg = 24.0
             turn_dir = -turn_dir
         else:
             turn_deg = 0.0
@@ -232,9 +240,9 @@ def build_storyboard() -> dict:
 
         # Vertical rollercoaster phrasing (real downhill acceleration & scenic climb arcs!)
         if piece == "sky_drop":
-            cruise_pitch, exit_pitch = -8.0, 12.0
-        elif piece == "bumper_stunt":
-            cruise_pitch, exit_pitch = 4.0, 14.0
+            cruise_pitch, exit_pitch = -2.5, 11.5
+        elif piece in ("bumper_stunt", "barrel_roll"):
+            cruise_pitch, exit_pitch = 4.0, 14.5
         elif skind == "buildup":
             cruise_pitch, exit_pitch = 6.0, 15.0
         elif piece == "speed_tube":
@@ -322,7 +330,7 @@ def build_storyboard() -> dict:
 
     # Emit readable Director Storyboard Markdown
     md_lines = [
-        "# 《与天齐》155-Mark 赛道导演分镜剧本（v3.0 Jolt 纯前向解算版）",
+        "# 《与天齐》154-Mark 赛道导演分镜剧本（v3.1 蓝天特技 Jolt 纯前向解算版）",
         "",
         f"- **总时长**：`{frames / rate:.3f} s`（`{n_m}` 个校准主 Mark）",
         f"- **物理卡点覆盖**：**`{sum(hits)}/{n_m}`（`{sum(hits)/n_m*100:.1f}%`）**，所有 `{len(wins)}` 个连续 5-Mark 滑窗 **最低命中 `{min(wins)}/5`**（0 违例）",

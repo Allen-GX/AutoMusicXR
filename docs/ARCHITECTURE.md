@@ -1,18 +1,18 @@
-# AutoMusicXR 技术架构与数据协议（v3.0.0 实车 Jolt Physics 前向解算版）
+# AutoMusicXR 技术架构与数据协议（v3.1.0 蓝天特技 Jolt 90 帧版）
 
-版本 v3.0.0-jolt-forward-pf · 2026-11-30
+版本 v3.1.0-sky-stunt-90fps · 2026-12-01
 
 ## 1. 模块边界与端到端流水线
 
-项目采用 **PC 离线音乐结构分析 + 155-Mark 导演分镜编排 + Jolt Physics 4.3.0 单世界纯前向实车解算 → 确定性曲包与二进制 3D 碰撞世界 (`track_colliders.bin`) → PICO Spatial SDK 原生全 PBR + 端上实时 120 Hz Jolt 引擎运行** 的解耦架构。
+项目采用 **PC 离线音乐结构分析 + 154-Mark 导演分镜编排 + Jolt Physics 4.3.0 单世界纯前向实车解算 → 索引光滑赛道与二进制 3D 碰撞世界 (`track_colliders.bin` v3) + 晴空立体云海资产 → PICO Spatial SDK 原生晴空 PBR + 外部底栏 Augment + 端上实时 120 Hz Jolt 引擎（90 FPS）** 的解耦架构。
 
 ```mermaid
 flowchart LR
-    A["本地授权音频 MP3 / WAV"] --> B["① 音乐与人声卡点分析 + 155-Mark 导演分镜<br/>build_storyboard.py → TRACK_STORYBOARD.md"]
-    B --> C["② Jolt Physics 4.3.0 纯前向赛道编译器<br/>:joltbuilder (Windows64 120Hz 单世界前向解算)"]
-    C --> D["12 套光滑法线实体 3D 赛道 OBJ +<br/>track_colliders.bin (239 实体刚体, 57,100 三角面)"]
-    D --> E["③ SDF 净空黑曜石赛博城市生成<br/>build_jolt_city.py (471 栋摩天楼, 净空 ≥ 26.1m)"]
-    D --> F["④ PICO OS 6 端上实时运行<br/>JoltLiveEngine.kt (libjoltjni.so 120Hz) +<br/>AudioTrack 硬件 DAC 同步 + Three.js 加法辉光舞台"]
+    A["本地授权音频 MP3 / WAV"] --> B["① 音乐与人声卡点分析 + 154-Mark 导演分镜<br/>build_storyboard.py → TRACK_STORYBOARD.md"]
+    B --> C["② Jolt Physics 4.3.0 纯前向赛道编译器<br/>:joltbuilder (120Hz 0ms 接地对齐 + 360° 滚筒 + 巨型斜墙)"]
+    C --> D["12 套顶点索引光滑实体 3D 赛道 OBJ (65k 面 / 71k 顶点) +<br/>track_colliders.bin v3 (243 刚体, 52,556 面, rollKick 滚筒区)"]
+    D --> E["③ 蓝天白云与阳光海滨城市生成<br/>build_daylight_sky.py (daylight.jpg + 127 组 3D 白云 + 190 栋楼)"]
+    D --> F["④ PICO OS 6 端上 90 FPS 实时运行<br/>JoltLiveEngine.kt (libjoltjni.so) + AudioTrack DAC (+20ms 补偿)<br/>+ 外部底栏 Augment 三轨 HUD + 左上角暂停/退出"]
     E --> F
 ```
 
